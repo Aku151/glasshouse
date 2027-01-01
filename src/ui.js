@@ -51,6 +51,7 @@ export class UI {
     this._closeupDrag = null;
     this._closeupTimer = null;
     this._closeupFlashTimer = null;
+    this._netTimer = null;
     this._raf = this._raf.bind(this);
     document.addEventListener('click', (e) => this._onClick(e));
     document.addEventListener('change', (e) => this._onChange(e));
@@ -92,6 +93,20 @@ export class UI {
       }
     }
     requestAnimationFrame(this._raf);
+  }
+
+  _cleanRoomClutter(junk) {
+    const app = this.app, s = app.state;
+    s.room = s.room || { tables: [], desks: {} }; s.room.tables = s.room.tables || []; s.room.desks = s.room.desks || {};
+    if (junk.kind === 'table') {
+      if (s.room.tables[junk.index]) return;
+      s.room.tables[junk.index] = true; app.commit();
+      this._toast('Junk cleared from the old table.');
+    } else if (junk.kind === 'bay') {
+      const flags = (s.room.desks[junk.index] = s.room.desks[junk.index] || []);
+      for (let k = 0; k < 6; k++) flags[k] = true;
+      app.commit(); this._toast('The old workbench is cleared of junk.');
+    }
   }
 
   _replaceCanvas(cv) {
@@ -224,7 +239,7 @@ export class UI {
         <div class="room-frame">
           <div class="room-canvas-wrap"><canvas id="room-canvas" width="1120" height="640" aria-label="The interior of your glasshouse. Click a plant to open its 3D close-up, or click an empty bay to inspect it."></canvas></div>
         </div>
-        <div class="room-caption"><span>Click a plant in the room for its 3D close-up, or choose a bay below. The brass instruments read only what they are made to read.</span><span>${esc(R.weatherNow(s, cfg).label)} outside</span></div>
+        <div class="room-caption"><span>Click a plant for its 3D close-up, or junk on an old table to tidy it away. The brass instruments read only what they are made to read.</span><span>${esc(R.weatherNow(s, cfg).label)} outside</span></div>
         ${this.renderBayStrip()}
       </div>
       <aside class="side-panel" aria-label="Specimen, instruments and interventions">
@@ -392,7 +407,7 @@ export class UI {
     const demand = R.totalSteamDemand(s, cfg);
     const vbtns = [1, 2, 3].map((v) => `<button class="valve-btn${s.boiler.valve === v ? ' active' : ''}" data-action="valve" data-valve="${v}" ${valveOk ? '' : 'disabled'} title="${esc(cfg.boiler.valves[String(v)].desc)}">${esc(cfg.boiler.valves[String(v)].name)}</button>`).join('');
     return `<section class="panel-card" aria-label="Interventions">
-      <div class="card-title">Interventions <span class="pips" title="${left} of ${max} interventions left today">${pips}</span></div>
+      <div class="card-title">Daily strength <span class="strength-meter" title="${left} of ${max} interventions left today"><span class="pips">${pips}</span><span class="strength-count">${left} / ${max}</span></span></div>
       <div class="actions-grid">
         <button class="btn" data-action="act" data-act="water" ${spent || noPlant ? 'disabled' : ''} title="${esc(cfg.actions.water.desc)}"><span class="ico" aria-hidden="true">💧</span>Water<span class="cost">to the root</span></button>
         <button class="btn" data-action="act" data-act="mist" ${spent || noPlant ? 'disabled' : ''} title="${esc(cfg.actions.mist.desc)}"><span class="ico" aria-hidden="true">༄</span>Mist<span class="cost">cool the air</span></button>
@@ -1046,7 +1061,7 @@ export class UI {
     const app = this.app, s = app.state, bed = s.beds[bedIndex];
     if (!bed || !bed.plant || app.capture) return;
     // clean up any overlay or closing timer from a previous opening
-    clearTimeout(this._closeupTimer); clearTimeout(this._closeupFlashTimer);
+    clearTimeout(this._closeupTimer); clearTimeout(this._closeupFlashTimer); clearTimeout(this._netTimer);
     this._closeupDrag = null; this.closeupRenderer = null;
     app.closeup = null;
     const oldRoot = document.getElementById('closeup-root'); if (oldRoot) oldRoot.innerHTML = '';
@@ -1066,7 +1081,8 @@ export class UI {
     const app = this.app; if (!app.closeup) return;
     if (immediate) { this._finishCloseup(); return; }
     if (app.closeup.closing) return;
-    app.closeup.closing = true;
+    app.closeup.closing = true; app.closeup.busy = false;
+    clearTimeout(this._netTimer);
     this._closeupDrag = null;
     const backdrop = document.querySelector('#closeup-root .closeup-backdrop');
     if (backdrop) { backdrop.classList.remove('open'); backdrop.classList.add('closing'); }
@@ -1078,7 +1094,7 @@ export class UI {
 
   _finishCloseup() {
     clearTimeout(this._closeupTimer); this._closeupTimer = null;
-    clearTimeout(this._closeupFlashTimer);
+    clearTimeout(this._closeupFlashTimer); clearTimeout(this._netTimer); this._netTimer = null;
     const app = this.app, root = document.getElementById('closeup-root');
     this.closeupRenderer = null; this._closeupDrag = null; app.closeup = null;
     if (root) root.innerHTML = '';
@@ -1211,7 +1227,7 @@ export class UI {
       const tools = hots.filter((h) => h.kind === 'tool'), held = this.app.closeup ? this.app.closeup.tool : null;
       const heldTool = held ? tools.find((t) => t.toolId === held) : null;
       html += `<div class="cu-actions-title">${heldTool ? `In your hand — ${esc(heldTool.label)}` : 'Tools on the desk'}</div><ul class="cu-legend cu-tools">${tools.map((t) => `<li class="${t.enabled ? '' : 'off'}${held === t.toolId ? ' held' : ''}"><span class="cu-hs-dot"></span><span class="cu-hs-text"><b>${esc(t.label)}</b><small>${esc(t.tool ? t.tool.label : t.where)}${t.enabled ? '' : ` — ${esc(t.reason || 'Not available now')}`}</small></span>${held === t.toolId ? '<span class="chip gold">In hand</span>' : ''}</li>`).join('')}</ul>`;
-      html += `<p class="cu-footnote">Move the <b>floating hand</b> to a tool on the desk and click to pick it up, then ${p.dead ? 'click the husk to clear it.' : `click the pot or plant${(p.pests || []).some((x) => x.count > 0) ? ' or a pest cluster' : ''} to use it.`} Click empty space to put a tool down; drag to turn the plant. <b>Esc</b> or <b>Back</b> returns to the glasshouse.</p>`;
+      html += `<p class="cu-footnote">Move the <b>floating hand</b> to a tool on the desk and click to pick it up, then ${p.dead ? 'click the husk to clear it.' : `click the pot or plant${(p.pests || []).some((x) => x.count > 0) ? ' or a pest cluster' : ''} to use it.`} Click empty space to put a tool down; drag to turn the plant.${hots.some((h) => h.kind === 'junk') ? ' There is junk on the old desk — click each piece to tidy it away.' : ''} <b>Esc</b> or <b>Back</b> returns to the glasshouse.</p>`;
     } else {
       html += `<div class="cu-actions-title">Here you can</div><ul class="cu-legend">${hots.map((h) => `<li class="${h.enabled ? '' : 'off'}"><span class="cu-hs-dot"></span><span class="cu-hs-text"><b>${esc(h.label)}</b><small>${esc(h.where)}${h.enabled ? '' : ` — ${esc(h.reason || 'unavailable')}`}</small></span></li>`).join('')}</ul>`;
       html += `<p class="cu-footnote">Drag the model to turn it a little. ${p.dead ? 'Click the husk to clear it.' : `Click the pot, the leaves${hots.some((h) => h.kind === 'cutting') ? ', the brass snip' : ''}${hots.some((h) => h.kind === 'seed') ? ', the seed pod' : ''}${hots.some((h) => h.kind === 'item') ? ' and the bottles' : ''}${hots.some((h) => h.kind === 'pest') ? ' or the pests' : ''} to act.`} <b>Esc</b> or <b>Back</b> returns to the glasshouse.</p>`;
@@ -1341,7 +1357,7 @@ export class UI {
     if (!drag.moved && !app.closeup.closing) {
       const hs = r.pick(e.clientX, e.clientY);
       if (hs) this._activateHotspot(hs);
-      else if (r.toolMode && app.closeup.tool) {
+      else if (r.toolMode && app.closeup.tool && !app.closeup.busy) {
         app.closeup.tool = null; r.selectedTool = null; this._hideCloseupTip(); r.hoverId = null;
         this._closeupFlash('Tool returned to the desk.', 'ok'); app.commit();
       } else this._closeupHover(e);
@@ -1360,6 +1376,17 @@ export class UI {
     const app = this.app, cfg = app.config, s = app.state; if (!app.closeup || app.closeup.closing) return;
     const i = app.closeup.bedIndex, p = s.beds[i] && s.beds[i].plant; if (!p) return;
     const r = this.closeupRenderer;
+    if (app.closeup.busy) return;
+    // ---- clutter on the old desk: free to tidy away with a click, with or without a tool in hand ----
+    if (hs.kind === 'junk' && r && r.toolMode) {
+      const flags = (s.room.desks[i] = s.room.desks[i] || []);
+      if (flags[hs.junkIndex]) return;
+      flags[hs.junkIndex] = true;
+      if (r.triggerFx) r.triggerFx('burst', [hs.anchor ? hs.anchor[0] : 0, 0.2, hs.anchor ? hs.anchor[2] : 1.2], [214, 190, 148]);
+      this._closeupFlash((hs.label || 'Junk') + ' tidied away.', 'ok');
+      app.commit();
+      return;
+    }
     // ---- tool-desk mode (Three.js close-up): pick up a tool, then use it on a target ----
     if (r && r.toolMode && hs.kind === 'tool') {
       const toolHs = r.toolModels && r.toolModels.get(hs.toolId);
@@ -1381,11 +1408,19 @@ export class UI {
       if (act.kind === 'net') {
         const pe = (p.pests || []).find((x) => x.pestId === act.pestId && x.count > 0);
         if (!pe) { this._closeupFlash('The pest is gone.', 'warn'); return; }
-        // the net goes back to the desk while the existing capture bar is open
-        app.closeup.tool = null; r.selectedTool = null; r.hoverId = null; this._hideCloseupTip();
-        app.capture = { bedIndex: i, pestId: act.pestId, lamp: false, startedAt: performance.now(), result: null, pos: 0 };
-        app.commit();
-        const btn = document.getElementById('capture-strike'); if (btn) btn.focus();
+        // Animate the sweep first; then the net returns to the desk while the existing capture bar opens.
+        app.closeup.busy = true;
+        if (r.triggerHeld) r.triggerHeld('net');
+        if (r.triggerFx) r.triggerFx('mist', [hs.anchor ? hs.anchor[0] : 0, (hs.anchor ? hs.anchor[1] : 1.6) + 0.1, hs.anchor ? hs.anchor[2] : 0.3], [226, 232, 220]);
+        this._closeupFlash('The net sweeps toward the ' + (cfg.pests.list[act.pestId] ? cfg.pests.list[act.pestId].name : 'pest') + '...', 'ok');
+        clearTimeout(this._netTimer);
+        this._netTimer = setTimeout(() => {
+          const a = this.app; if (!a.closeup || a.closeup.closing) return;
+          a.closeup.busy = false; a.closeup.tool = null; r.selectedTool = null; r.hoverId = null; this._hideCloseupTip();
+          a.capture = { bedIndex: i, pestId: act.pestId, lamp: false, startedAt: performance.now(), result: null, pos: 0 };
+          a.commit();
+          const btn = document.getElementById('capture-strike'); if (btn) btn.focus();
+        }, 340);
         return;
       }
       const res = performToolAction(act, s, cfg, i);
@@ -1479,6 +1514,8 @@ export class UI {
     if (e.target && e.target.id === 'room-canvas' && !this.app.closeup) {
       const r = this.renderer;
       if (!r || r.canvas !== e.target || typeof r.bedAt !== 'function') return;
+      const junk = typeof r.clutterAt === 'function' ? r.clutterAt(e.clientX, e.clientY) : null;
+      if (junk) { this._cleanRoomClutter(junk); return; }
       const idx = r.bedAt(e.clientX, e.clientY);
       if (idx >= 0) {
         const p = this.app.state.beds[idx] && this.app.state.beds[idx].plant;

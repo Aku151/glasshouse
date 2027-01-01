@@ -119,6 +119,9 @@ export function newGame(config, opts = {}) {
       cards: [],
       board: [],
     },
+    // Cosmetic housekeeping: the eight spare old tables behind the growing
+    // table, plus per-bench desk clutter that has been tidied away with a click.
+    room: { tables: [false, false, false, false, false, false, false, false], desks: {} },
     day: 1,
     weatherPlan: ['fair'],
     actionsUsed: 0,

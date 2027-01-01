@@ -698,6 +698,19 @@ test('save round-trip: JSON is lossless and the schema guards old saves', () => 
   assert.equal(migrate(null, c), null);
 });
 
+test('daily strength and housekeeping state: six actions a day, cleanable clutter survives saves and migrates', () => {
+  const c = fairCfg('damp'); const s = R.newGame(c, { seed: 124 });
+  assert.equal(c.day.interventionsPerDay, 6);
+  assert.equal(R.actionsLeft(s, c), 6);
+  assert.deepEqual(s.room, { tables: [false, false, false, false, false, false, false, false], desks: {} });
+  const old = JSON.parse(JSON.stringify(s)); delete old.room;
+  const m = migrate(old, c);
+  assert.deepEqual(m.room, { tables: [], desks: {} });
+  m.room.tables[2] = true; m.room.desks[0] = [true, false, true];
+  const again = migrate(JSON.parse(JSON.stringify(m)), c);
+  assert.equal(again.room.tables[2], true); assert.deepEqual(again.room.desks[0], [true, false, true]);
+});
+
 test('End to end: a new player can recover the orchid, be paid in Insight, and watch it bloom', () => {
   const c = fairCfg('drought');
   const s = R.newGame(c, { seed: 2027 }); const p = s.beds[0].plant;

@@ -30,7 +30,7 @@ function makeWateringCan() {
   const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.215, 0.035, 28), copper); lid.position.y = 0.415; g.add(lid);
   const knob = new THREE.Mesh(new THREE.SphereGeometry(0.052, 16, 10), brass); knob.position.y = 0.47; g.add(knob);
   g.add(tube([[0.21, 0.14, 0], [0.42, 0.23, 0.03], [0.62, 0.4, 0.05], [0.79, 0.48, 0.08]], 0.038, copper, 28));
-  const rose = new THREE.Group(); rose.position.set(0.82, 0.5, 0.085); rose.rotation.z = -0.78; rose.rotation.x = 0.12;
+  const rose = new THREE.Group(); rose.position.set(0.82, 0.5, 0.085); rose.rotation.z = -0.78; rose.rotation.x = 0.12; rose.userData.role = 'rose';
   const roseBody = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.15, 0.13, 24, 1), copper); rose.add(roseBody);
   const roseFace = new THREE.Mesh(new THREE.CircleGeometry(0.15, 24), new THREE.MeshStandardMaterial({ color: 0x8a4d29, metalness: 0.8, roughness: 0.36, side: THREE.DoubleSide })); roseFace.rotation.x = -Math.PI / 2; roseFace.position.y = 0.067; rose.add(roseFace);
   for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2, rr = i === 0 ? 0 : 0.095; const dot = new THREE.Mesh(new THREE.CircleGeometry(0.013, 8), new THREE.MeshBasicMaterial({ color: 0x2a1a10 })); dot.rotation.x = -Math.PI / 2; dot.position.set(Math.cos(a) * rr, 0.07, Math.sin(a) * rr); rose.add(dot); }
@@ -53,7 +53,7 @@ function makeMister() {
   const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.09, 20), brass); pump.position.y = 0.63; g.add(pump);
   const spout = tube([[0.04, 0.62, 0], [0.14, 0.67, 0], [0.24, 0.66, 0.02]], 0.022, steel, 12); g.add(spout);
   const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.03, 0.055, 14), brass); nozzle.position.set(0.255, 0.66, 0.02); nozzle.rotation.z = Math.PI / 2; g.add(nozzle);
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 18, 12), M.rubber()); bulb.scale.set(1.15, 0.85, 1); bulb.position.set(-0.15, 0.57, 0); g.add(bulb);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 18, 12), M.rubber()); bulb.scale.set(1.15, 0.85, 1); bulb.position.set(-0.15, 0.57, 0); bulb.userData.role = 'bulb'; g.add(bulb);
   g.add(tube([[-0.07, 0.58, 0], [-0.11, 0.6, 0], [-0.15, 0.57, 0]], 0.02, brass, 8));
   return g;
 }
@@ -66,7 +66,7 @@ function makeShears() {
     const tip = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.15, 4), steel); tip.rotation.z = -Math.PI / 2; tip.scale.y = 0.32; tip.position.set(0.545, 0, 0.012 * sgn); arm.add(tip);
     const tang = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.028, 0.05), dark); tang.position.set(-0.27, 0, 0); arm.add(tang);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.03, 10, 28), dark); ring.rotation.x = Math.PI / 2; ring.scale.set(1.12, 1, 0.85); ring.position.set(-0.48, 0, 0.04 * sgn); arm.add(ring);
-    arm.rotation.y = sgn * 0.2; g.add(arm);
+    arm.rotation.y = sgn * 0.2; arm.userData.role = 'arm'; arm.userData.sgn = sgn; g.add(arm);
   }
   const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.055, 16), brass); pivot.position.y = 0.025; g.add(pivot);
   const screw = new THREE.Mesh(new THREE.SphereGeometry(0.033, 12, 8), brass); screw.position.y = 0.055; g.add(screw);
@@ -159,7 +159,7 @@ function makeWoodTexture() {
   const W = 1024, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
   const planks = 5, ph = H / planks;
   g.fillStyle = '#2a1a10'; g.fillRect(0, 0, W, H);
-  const bases = ['#5a3922', '#654129', '#57351f', '#6d472d', '#5e3b24'];
+  const bases = ['#4d3525', '#583d2a', '#483222', '#60452f', '#513826'];
   for (let i = 0; i < planks; i++) {
     const y0 = i * ph;
     const grd = g.createLinearGradient(0, y0, 0, y0 + ph); grd.addColorStop(0, bases[i]); grd.addColorStop(0.5, bases[(i + 2) % 5]); grd.addColorStop(1, bases[i]);
@@ -178,7 +178,19 @@ function makeWoodTexture() {
     const jx = ((i * 317 + 140) % W); g.fillStyle = 'rgba(10,6,4,0.8)'; g.fillRect(jx, y0, 3, ph);
   }
   // sheen streaks
-  for (let i = 0; i < 10; i++) { const x = rndLocal(i + 90) * W; const grd = g.createLinearGradient(x, 0, x + 120, 0); grd.addColorStop(0, 'rgba(255,220,170,0)'); grd.addColorStop(0.5, 'rgba(255,220,170,0.045)'); grd.addColorStop(1, 'rgba(255,220,170,0)'); g.fillStyle = grd; g.fillRect(x, 0, 120, H); }
+  for (let i = 0; i < 8; i++) { const x = rndLocal(i + 90) * W; const grd = g.createLinearGradient(x, 0, x + 120, 0); grd.addColorStop(0, 'rgba(255,220,170,0)'); grd.addColorStop(0.5, 'rgba(255,220,170,0.035)'); grd.addColorStop(1, 'rgba(255,220,170,0)'); g.fillStyle = grd; g.fillRect(x, 0, 120, H); }
+  // years of use: old cup rings, water stains, ink spills, dark scorch marks and fine scratches
+  for (let i = 0; i < 8; i++) {
+    const cx = rndLocal(i * 7 + 301) * W, cy = rndLocal(i * 11 + 77) * H, r = 26 + rndLocal(i + 8) * 34, sq = 0.82 + rndLocal(i + 4) * 0.28;
+    g.strokeStyle = 'rgba(28,14,8,0.35)'; g.lineWidth = 3.5; g.beginPath(); g.ellipse(cx, cy, r, r * sq, rndLocal(i + 2) * 3, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = 'rgba(222,190,150,0.08)'; g.lineWidth = 1.4; g.beginPath(); g.ellipse(cx + 2, cy + 2, r, r * sq, 0, 0.2, 2.2); g.stroke();
+    g.fillStyle = 'rgba(20,11,7,0.05)'; g.beginPath(); g.ellipse(cx, cy, r * 0.94, r * sq * 0.94, 0, 0, Math.PI * 2); g.fill();
+  }
+  for (let i = 0; i < 5; i++) { const x = rndLocal(i * 13 + 500) * W, y = rndLocal(i * 17 + 90) * H, rx = 45 + rndLocal(i + 6) * 90, ry = 22 + rndLocal(i + 3) * 42; const grd = g.createRadialGradient(x, y, 2, x, y, rx); grd.addColorStop(0, 'rgba(15,9,6,0.28)'); grd.addColorStop(0.6, 'rgba(18,11,7,0.12)'); grd.addColorStop(1, 'rgba(18,11,7,0)'); g.save(); g.translate(x, y); g.scale(1, ry / rx); g.translate(-x, -y); g.fillStyle = grd; g.beginPath(); g.arc(x, y, rx, 0, Math.PI * 2); g.fill(); g.restore(); }
+  for (let i = 0; i < 70; i++) { const x = rndLocal(i * 3 + 700) * W, y = rndLocal(i * 5 + 44) * H, len = 20 + rndLocal(i + 9) * 130, ang = (rndLocal(i + 5) - 0.5) * 1.1; g.strokeStyle = i % 3 ? `rgba(235,208,164,${0.06 + rndLocal(i + 1) * 0.08})` : `rgba(12,7,4,${0.12 + rndLocal(i + 2) * 0.14})`; g.lineWidth = 0.7 + rndLocal(i + 4) * 1.1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len * 0.45); g.stroke(); }
+  // a dark scorch / rot patch eating one corner
+  const scorch = g.createRadialGradient(40, H - 24, 4, 40, H - 24, 150); scorch.addColorStop(0, 'rgba(8,5,4,0.72)'); scorch.addColorStop(0.5, 'rgba(12,7,5,0.35)'); scorch.addColorStop(1, 'rgba(12,7,5,0)'); g.fillStyle = scorch; g.fillRect(0, 0, 260, H);
+  const scorch2 = g.createRadialGradient(W - 30, 18, 2, W - 30, 18, 110); scorch2.addColorStop(0, 'rgba(10,6,4,0.6)'); scorch2.addColorStop(1, 'rgba(10,6,4,0)'); g.fillStyle = scorch2; g.fillRect(W - 180, 0, 180, 180);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; return tex;
 }
 function rndLocal(i) { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
@@ -196,5 +208,62 @@ export function createDeskGroup() {
   const pad = new THREE.Mesh(new THREE.CircleGeometry(1, 72), new THREE.MeshStandardMaterial({ color: 0x12322b, roughness: 0.52, metalness: 0.1, envMapIntensity: 0.55 })); pad.scale.set(2.82, 1.66, 1); pad.rotation.x = -Math.PI / 2; pad.position.set(0, -0.004, 0.06); pad.receiveShadow = true; g.add(pad);
   const edgeMat = new THREE.MeshStandardMaterial({ color: 0x9c7a42, metalness: 0.75, roughness: 0.4, envMapIntensity: 0.7 });
   const edge = new THREE.Mesh(new THREE.TorusGeometry(1, 0.008, 6, 96), edgeMat); edge.scale.set(2.75, 1.6, 0.7); edge.rotation.x = -Math.PI / 2; edge.position.set(0, 0.003, 0.06); g.add(edge);
+  return g;
+}
+
+// ---------- cleanable desk clutter ----------
+export const DESK_JUNK = [
+  { x: -1.55, z: 1.32, name: 'Dried leaves', r: 0.24 },
+  { x: 2.78, z: 1.04, name: 'Ball of twine', r: 0.23 },
+  { x: -2.96, z: 0.86, name: 'Broken clay shards', r: 0.25 },
+  { x: 0.02, z: 1.17, name: 'Spilled soil', r: 0.27 },
+  { x: 1.62, z: 1.16, name: 'Crumpled seed packet', r: 0.23 },
+  { x: 2.92, z: 1.34, name: 'Bent rusty nail', r: 0.21 },
+];
+
+function leafShape(w, h) {
+  const s = new THREE.Shape();
+  s.moveTo(0, 0); s.bezierCurveTo(w * 0.42, h * 0.18, w * 0.48, h * 0.62, w * 0.08, h);
+  s.bezierCurveTo(-w * 0.18, h * 0.76, -w * 0.36, h * 0.3, 0, 0);
+  return new THREE.ShapeGeometry(s, 8);
+}
+
+export function createDeskJunkModel(index) {
+  const g = new THREE.Group();
+  const rust = new THREE.MeshStandardMaterial({ color: 0x8a5530, metalness: 0.55, roughness: 0.55, envMapIntensity: 0.6 });
+  const clay = new THREE.MeshStandardMaterial({ color: 0xa25336, metalness: 0.02, roughness: 0.86, envMapIntensity: 0.3, side: THREE.DoubleSide });
+  const dirt = new THREE.MeshStandardMaterial({ color: 0x3e2b1d, metalness: 0.02, roughness: 0.95, envMapIntensity: 0.2 });
+  if (index === 0) {
+    const cols = [0x6f4a2b, 0x805836, 0x5d3d25, 0x936840];
+    for (let i = 0; i < 4; i++) {
+      const geo = leafShape(0.15, 0.24); const mat = new THREE.MeshStandardMaterial({ color: cols[i], roughness: 0.82, metalness: 0.02, side: THREE.DoubleSide, envMapIntensity: 0.35 });
+      const leaf = new THREE.Mesh(geo, mat); leaf.rotation.x = -Math.PI / 2 + 0.08 * (i - 1.5); leaf.rotation.z = i * 1.3 + 0.4; leaf.position.set((i - 1.5) * 0.06, 0.02 + i * 0.006, (i % 2) * 0.07 - 0.03); leaf.castShadow = true; g.add(leaf);
+    }
+  } else if (index === 1) {
+    const yarn = new THREE.MeshStandardMaterial({ color: 0xa3875a, roughness: 0.92, metalness: 0.02, envMapIntensity: 0.3 });
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), yarn); ball.position.y = 0.11; ball.castShadow = true; g.add(ball);
+    for (let i = 0; i < 3; i++) { const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.018, 8, 28), yarn); wrap.position.y = 0.11; wrap.rotation.set(0.5 + i * 0.9, 0.7 * i, 0.2 + i * 0.7); g.add(wrap); }
+    const tail = new THREE.CatmullRomCurve3([new THREE.Vector3(0.05, 0.06, 0.05), new THREE.Vector3(0.25, 0.025, 0.13), new THREE.Vector3(0.4, 0.02, 0.02), new THREE.Vector3(0.58, 0.018, 0.15)]);
+    const string = new THREE.Mesh(new THREE.TubeGeometry(tail, 18, 0.012, 6, false), yarn); g.add(string);
+  } else if (index === 2) {
+    for (let i = 0; i < 4; i++) {
+      const shard = new THREE.Mesh(new THREE.ConeGeometry(0.075 + (i % 2) * 0.03, 0.25, 3), clay); shard.scale.y = 0.22; shard.rotation.y = i * 1.1; shard.rotation.z = Math.PI / 2 + (i - 1.5) * 0.2; shard.position.set(-0.12 + i * 0.08, 0.025 + (i % 2) * 0.012, (i % 3) * 0.07 - 0.05); shard.castShadow = true; g.add(shard);
+    }
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.025, 8, 18, Math.PI * 1.25), clay); rim.rotation.x = Math.PI / 2; rim.rotation.z = 0.4; rim.position.set(0.17, 0.028, 0.02); g.add(rim);
+  } else if (index === 3) {
+    const spill = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 8), dirt); spill.scale.set(1.45, 0.18, 0.86); spill.position.y = 0.01; spill.receiveShadow = true; g.add(spill);
+    for (let i = 0; i < 12; i++) { const peb = new THREE.Mesh(new THREE.SphereGeometry(0.022 + (i % 3) * 0.008, 7, 4), new THREE.MeshStandardMaterial({ color: i % 2 ? 0x77624e : 0x4a3829, roughness: 0.9 })); const a = i * 1.4, r = (i % 4) * 0.07; peb.position.set(Math.cos(a) * (0.14 + r), 0.03, Math.sin(a) * (0.09 + r * 0.6)); g.add(peb); }
+  } else if (index === 4) {
+    const paper = new THREE.MeshStandardMaterial({ color: 0xb39d76, roughness: 0.96, metalness: 0.0, side: THREE.DoubleSide, envMapIntensity: 0.14 });
+    const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(0.085, 1), paper); ball.scale.set(1.25, 0.8, 1); ball.position.set(-0.08, 0.075, 0); ball.rotation.set(0.5, 0.2, 0.7); ball.castShadow = true; g.add(ball);
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.2, 2, 2), paper); sheet.rotation.x = -Math.PI / 2 + 0.12; sheet.rotation.z = 0.5; sheet.position.set(0.16, 0.02, 0.04); g.add(sheet);
+    for (let i = 0; i < 3; i++) { const ink = new THREE.Mesh(new THREE.PlaneGeometry(0.11, 0.012), new THREE.MeshBasicMaterial({ color: 0x3a2c20 })); ink.rotation.x = -Math.PI / 2 + 0.12; ink.rotation.z = 0.5; ink.position.set(0.17 + i * 0.012, 0.026, 0.06 - i * 0.035); g.add(ink); }
+  } else if (index === 5) {
+    g.add(tube([[-0.18, 0.03, -0.03], [-0.02, 0.028, 0.02], [0.14, 0.03, -0.01], [0.28, 0.035, 0.06]], 0.016, rust, 18));
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.13, 4), rust); head.rotation.z = -Math.PI / 2; head.position.set(0.35, 0.045, 0.075); head.castShadow = true; g.add(head);
+    const leafA = new THREE.Mesh(leafShape(0.12, 0.2), new THREE.MeshStandardMaterial({ color: 0x5d422b, roughness: 0.86, side: THREE.DoubleSide })); leafA.rotation.x = -Math.PI / 2 + 0.1; leafA.rotation.z = -0.7; leafA.position.set(-0.2, 0.02, 0.02); g.add(leafA);
+    const leafB = new THREE.Mesh(leafShape(0.1, 0.16), new THREE.MeshStandardMaterial({ color: 0x775438, roughness: 0.86, side: THREE.DoubleSide })); leafB.rotation.x = -Math.PI / 2 - 0.08; leafB.rotation.z = 2.1; leafB.position.set(0.05, 0.022, 0.08); g.add(leafB);
+  }
+  g.position.set(DESK_JUNK[index].x, 0.0, DESK_JUNK[index].z);
   return g;
 }

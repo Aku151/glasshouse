@@ -6,7 +6,7 @@
   },
   "save": { "key": "glasshouse.save.v1", "schema": 1 },
   "day": {
-    "interventionsPerDay": 2,
+    "interventionsPerDay": 6,
     "minInterventions": 1,
     "showIntervalDays": 14,
     "firstShowDay": 12

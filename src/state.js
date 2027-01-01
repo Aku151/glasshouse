@@ -67,6 +67,9 @@ export function migrate(state, config) {
   state.share.challengeFrom = state.share.challengeFrom || null;
   state.share.cards = Array.isArray(state.share.cards) ? state.share.cards : [];
   state.share.board = Array.isArray(state.share.board) ? state.share.board : [];
+  state.room = state.room || { tables: [], desks: {} };
+  state.room.tables = Array.isArray(state.room.tables) ? state.room.tables : [];
+  state.room.desks = state.room.desks || {};
   for (const bed of state.beds) {
     if (bed.plant) {
       bed.plant.pests = bed.plant.pests || [];

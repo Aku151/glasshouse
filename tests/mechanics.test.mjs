@@ -28,7 +28,8 @@ function settle(p, sp) {
 }
 
 test('Sopor Lily haze costs an intervention until Smelling Salts clears it, and never soft-locks the day', () => {
-  const c = stillCfg(); c.species.sopor_lily.sopor.chance = 1;
+  const c = stillCfg(); c.day.interventionsPerDay = 2; // this scenario checks the haze against a short two-action day
+  c.species.sopor_lily.sopor.chance = 1;
   const s = R.newGame(c, { seed: 301 });
   const orchid = settle(s.beds[0].plant, c.species.glass_orchid);
   s.beds[1].plant = settle(R.makePlant(s, c, 'sopor_lily', { growth: 30, vigour: 88 }), c.species.sopor_lily);
@@ -113,7 +114,7 @@ test('Snaresnap takes a cutting, then bites the apprentice, then the grower; the
   assert.equal(s.apprenticeRestDays, 1);
   assert.deepEqual(s.snapBite, { days: 1, lost: 1 });
   assert.equal(R.dayCapacity(s, c), c.day.interventionsPerDay - 1, 'bandaged hand costs one intervention today');
-  assert.equal(R.actionsLeft(s, c), 1);
+  assert.equal(R.actionsLeft(s, c), c.day.interventionsPerDay - 1, 'one fewer than a full day, none spent yet');
 
   // 4) A quiet night: the bandage heals, the last rest night is served, capacity returns.
   c.species.snaresnap.snap.fingerChance = 0;

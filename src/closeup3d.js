@@ -878,7 +878,8 @@ export function sceneSignature(state, cfg, bi) {
   const items = Object.entries(state.inventory.items || {}).filter(([, n]) => n > 0).map(([id, n]) => `${id}:${n}`).join(',');
   let glow = 0; for (const j of [bi - 1, bi + 1]) { const q = R.livingPlant(state.beds[j]); if (q && cfg.species[q.species].tags.includes('glow')) glow = 1; }
   return [p.species, p.id, p.growth.toFixed(2), Math.round(p.vigour), Math.round(p.severity), p.dead ? 1 : 0, Math.round(p.moisture), p.cultivar && p.cultivar.name, p.lure ? 1 : 0, p.wardDays || 0,
-    (p.pests || []).map((x) => x.pestId + ':' + x.count).join('+'), (p.implants || []).join('+'), R.actionsLeft(state, cfg), R.isBloom(cfg, p) ? 1 : 0, unlocked(state, cfg, 'propagation') ? 1 : 0, items, glow, p.species].join('|');
+    (p.pests || []).map((x) => x.pestId + ':' + x.count).join('+'), (p.implants || []).join('+'), R.actionsLeft(state, cfg), R.isBloom(cfg, p) ? 1 : 0, unlocked(state, cfg, 'propagation') ? 1 : 0, items, glow, p.species,
+    (state.room && state.room.desks && state.room.desks[bi] ? state.room.desks[bi].map((x) => x ? 1 : 0).join('') : '')].join('|');
 }
 
 // ---------- particles for actions ----------

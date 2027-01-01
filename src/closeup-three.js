@@ -10,7 +10,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildScene, sceneSignature } from './closeup3d.js';
 import { environmentTexture, faceSceneToGroup, disposeGroup, glowTexture, softDiscTexture } from './three-fx.js';
-import { toolSpecs, toolActionFor, createToolModel, createDeskGroup } from './closeup-tools.js';
+import { toolSpecs, toolActionFor, createToolModel, createDeskGroup, DESK_JUNK, createDeskJunkModel } from './closeup-tools.js';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOut = (t) => 1 - Math.pow(1 - clamp01(t), 3);
@@ -82,6 +82,7 @@ export class ThreeCloseupRenderer {
     this.toolMode = true; this.selectedTool = null; this.toolModels = new Map(); this.toolLayer = new THREE.Group(); this.three.add(this.toolLayer);
     this.pointerIn = false; this.pointerX = 0; this.pointerY = 0; this.heldAnim = null;
     this.deskGroup = createDeskGroup(); this.three.add(this.deskGroup);
+    this.junkLayer = new THREE.Group(); this.three.add(this.junkLayer); // cleanable clutter on the old desk
     // held tools float in camera space at the pointer, lit by a small warm hand-light
     const handLight = new THREE.PointLight(0xffe2b4, 2.6, 3.2, 1.8); handLight.position.set(0.35, 0.45, 0.25); this.camera.add(handLight);
     this.three.add(this.camera);
@@ -126,6 +127,8 @@ export class ThreeCloseupRenderer {
     for (const t of specs) {
       out.push({ id: `tool:${t.id}`, kind: 'tool', toolId: t.id, itemId: t.itemId, label: t.name, where: 'On the desk — click to pick up', enabled: t.enabled, reason: t.reason, anchor: t.anchor, r: t.r, priority: 12, frame: 'world', tool: t });
     }
+    const cleaned = (state.room && state.room.desks && state.room.desks[bedIndex]) || [];
+    DESK_JUNK.forEach((j, idx) => { if (!cleaned[idx]) out.push({ id: `junk:${idx}`, kind: 'junk', junkIndex: idx, label: j.name, where: 'Clutter on the desk — click to tidy away', enabled: true, priority: 11, anchor: [j.x, 0.1, j.z], r: j.r, frame: 'world' }); });
     const h = clamp01(p.growth / 100), size = 0.62 + 0.48 * Math.pow(h, 0.8);
     const baseY = 1.13;
     if (p.dead) {
@@ -160,12 +163,15 @@ export class ThreeCloseupRenderer {
       const box = new THREE.Box3().setFromObject(inner); const ctr = box.getCenter(new THREE.Vector3()); inner.position.sub(ctr);
       const wrap = new THREE.Group(); wrap.add(inner); wrap.visible = false; wrap.userData.baseScale = spec.kind === 'item' ? 0.28 : 0.25;
       wrap.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+      const parts = { arms: [], bulb: null, rose: null };
+      wrap.traverse((o) => { if (o.userData.role === 'arm') parts.arms.push({ mesh: o, sgn: o.userData.sgn }); else if (o.userData.role === 'bulb') parts.bulb = o; else if (o.userData.role === 'rose') parts.rose = o; });
+      wrap.userData.parts = parts;
       this.camera.add(wrap);
       this.toolModels.set(spec.id, { desk, held: wrap, spec });
     }
   }
 
-  triggerHeld(kind) { this.heldAnim = { kind, start: performance.now(), dur: kind === 'net' ? 540 : 430 }; }
+  triggerHeld(kind) { this.heldAnim = { kind, start: performance.now(), dur: kind === 'water' ? 1150 : kind === 'mist' ? 1000 : kind === 'net' ? 700 : 800 }; }
 
   ensure(state, bedIndex) {
     const sig = sceneSignature(state, this.config, bedIndex);
@@ -176,9 +182,16 @@ export class ThreeCloseupRenderer {
       if (this.modelGroup) { this.root.remove(this.modelGroup); disposeGroup(this.modelGroup); this.modelGroup = null; }
       if (sc.faces.length) { this.modelGroup = faceSceneToGroup(sc, { cast: true, receive: true }); this.root.add(this.modelGroup); }
       this._rebuildToolModels(sc.hotspots.filter((h) => h.kind === 'tool'));
+      this._rebuildJunk(state, bedIndex);
       if (this.selectedTool && !sc.hotspots.some((h) => h.kind === 'tool' && h.toolId === this.selectedTool)) this.selectedTool = null;
     }
     return this.scene;
+  }
+
+  _rebuildJunk(state, bedIndex) {
+    for (const child of [...this.junkLayer.children]) { this.junkLayer.remove(child); disposeGroup(child); }
+    const cleaned = (state.room && state.room.desks && state.room.desks[bedIndex]) || [];
+    DESK_JUNK.forEach((j, idx) => { if (!cleaned[idx]) this.junkLayer.add(createDeskJunkModel(idx)); });
   }
 
   pick(clientX, clientY) {
@@ -201,7 +214,7 @@ export class ThreeCloseupRenderer {
       const rr = Math.abs(Math.sin((i + 1) * 127.1 + r * 311.7));
       parts.push({ a: rr * Math.PI * 2, off: (rr * 7.13) % 1, sp: 0.55 + ((rr * 3.7) % 1) * 0.7, dx: rr - 0.5, dz: ((rr * 13.7) % 1) - 0.5, sz: 0.6 + ((rr * 5.3) % 1) * 0.7 });
     }
-    const dur = type === 'mist' ? 1400 : type === 'water' ? 1050 : 950;
+    const dur = type === 'mist' ? 1900 : type === 'water' ? 1500 : 1250;
     this._fx = { type, anchor: anchor || [0, 1.4, 0.2], color: color || [150, 220, 225], start: performance.now(), dur, parts };
     if (!this._fxPoints) {
       const geo = new THREE.BufferGeometry();
@@ -231,8 +244,8 @@ export class ThreeCloseupRenderer {
       col[i * 3] = colLin.r; col[i * 3 + 1] = colLin.g; col[i * 3 + 2] = colLin.b;
     }
     pts.geometry.attributes.position.needsUpdate = true; pts.geometry.attributes.color.needsUpdate = true;
-    pts.material.opacity = Math.max(0, 1 - age) * (fx.type === 'mist' ? 0.5 : 0.95);
-    pts.material.size = (fx.type === 'mist' ? 0.2 : 0.095) * (0.8 + age * 0.5);
+    pts.material.opacity = Math.max(0, 1 - age) * (fx.type === 'mist' ? 0.58 : 1.0);
+    pts.material.size = (fx.type === 'mist' ? 0.27 : 0.13) * (0.8 + age * 0.55);
   }
 
   _updateHoverRing() {
@@ -309,7 +322,7 @@ export class ThreeCloseupRenderer {
           }
         }
       }
-      projected.push({ id: hs.id, kind: hs.kind, toolId: hs.toolId, itemId: hs.itemId, pestId: hs.pestId || null, target: hs.target || null, frame: hs.frame || 'model', anchor: hs.anchor, label, where, enabled, reason, priority: hs.priority, x: (vv.x * 0.5 + 0.5) * w, y: (-vv.y * 0.5 + 0.5) * h, px: Math.max(14, (hs.r * focalPx) / Math.max(1, d)) });
+      projected.push({ id: hs.id, kind: hs.kind, toolId: hs.toolId, itemId: hs.itemId, pestId: hs.pestId || null, junkIndex: hs.junkIndex, target: hs.target || null, frame: hs.frame || 'model', anchor: hs.anchor, label, where, enabled, reason, priority: hs.priority, x: (vv.x * 0.5 + 0.5) * w, y: (-vv.y * 0.5 + 0.5) * h, px: Math.max(14, (hs.r * focalPx) / Math.max(1, d)) });
     }
     this.projectedHotspots = projected.sort((a, b) => b.priority - a.priority);
     this._updateHoverRing();
@@ -322,19 +335,25 @@ export class ThreeCloseupRenderer {
       let x = ((this.pointerX / w) * 2 - 1) * halfW + 0.055, y = -((this.pointerY / h) * 2 - 1) * halfH - 0.085;
       selModel.held.position.set(x, y, -d); selModel.held.visible = true;
       let rx = 0.16, ry = -0.48, rz = 0.18, scale = selModel.held.userData.baseScale;
+      let animKind = null, tt = 0, wig = 0;
       if (this.heldAnim) {
-        const tt = clamp01((now - this.heldAnim.start) / this.heldAnim.dur), wig = Math.sin(tt * Math.PI), kind = this.heldAnim.kind;
-        if (tt >= 1) this.heldAnim = null;
-        if (kind === 'water') { rz += wig * 0.68; rx += wig * 0.25; x += wig * 0.045; y -= wig * 0.02; }
-        else if (kind === 'mist') { rx -= wig * 0.4; scale *= 1 - 0.08 * Math.sin(tt * Math.PI * 3) * Math.sin(tt * Math.PI); }
-        else if (kind === 'cutting') { rz -= wig * 0.55; ry += wig * 0.32; }
-        else if (kind === 'seed') { rz -= wig * 0.6; x += wig * 0.03; }
-        else if (kind === 'net') { ry += wig * 1.35; rz += Math.sin(tt * Math.PI * 2) * 0.45; x += wig * 0.05; }
-        else if (kind === 'item') { rz += wig * 0.62; rx += wig * 0.32; x += wig * 0.035; }
-        else if (kind === 'clear') { rx += wig * 0.45; y -= wig * 0.045; }
-        selModel.held.position.set(x, y, -d);
+        animKind = this.heldAnim.kind; tt = clamp01((now - this.heldAnim.start) / this.heldAnim.dur); wig = Math.sin(tt * Math.PI);
+        if (tt >= 1) { this.heldAnim = null; animKind = null; }
       }
+      if (animKind === 'water') { const pour = Math.sin(Math.min(1, tt * 1.15) * Math.PI); rz += pour * 1.05; rx += pour * 0.3; x += pour * 0.11; y -= pour * 0.03; }
+      else if (animKind === 'mist') { rx -= wig * 0.22; x -= wig * 0.08; y += wig * 0.02; scale *= 1 - 0.035 * Math.sin(tt * Math.PI * 6); }
+      else if (animKind === 'cutting') { rz -= wig * 0.18; ry += wig * 0.5; x += wig * 0.09; y -= wig * 0.05; }
+      else if (animKind === 'seed') { rz -= wig * 0.85; rx += wig * 0.2; x += wig * 0.08; y += Math.abs(Math.sin(tt * Math.PI * 5)) * 0.025; }
+      else if (animKind === 'net') { ry += wig * 1.9; rz += Math.sin(tt * Math.PI * 2) * 0.65; x += wig * 0.16; y += Math.sin(tt * Math.PI) * 0.1; }
+      else if (animKind === 'item') { const tip = Math.sin(Math.min(1, tt * 1.2) * Math.PI); rz += tip * 0.92; rx += tip * 0.35; x += tip * 0.11; y -= tip * 0.02; }
+      else if (animKind === 'clear') { const scrape = Math.sin(tt * Math.PI * 3); rx += wig * 0.45; x += scrape * 0.11; y -= Math.max(0, Math.sin(tt * Math.PI * 2)) * 0.06; }
+      selModel.held.position.set(x, y, -d);
       selModel.held.rotation.set(rx, ry, rz); selModel.held.scale.setScalar(scale);
+      // articulated tool parts: shears open/snip, mister bulb squeezes, watering-can rose wobbles as it pours
+      const parts = selModel.held.userData.parts || {};
+      for (const arm of parts.arms) { const snip = animKind === 'cutting' ? Math.pow(Math.sin(tt * Math.PI * 3), 2) : 0; arm.mesh.rotation.y = arm.sgn * (0.2 - 0.195 * snip); }
+      if (parts.bulb) { const sq = animKind === 'mist' ? Math.pow(Math.sin(tt * Math.PI * 3), 2) : 0; parts.bulb.scale.set(1.15 * (1 - 0.28 * sq), 0.85 * (1 + 0.12 * sq), 1); }
+      if (parts.rose) { const pour = animKind === 'water' ? Math.sin(Math.min(1, tt * 1.15) * Math.PI) : 0; parts.rose.rotation.z = -0.78 + pour * 0.34 + pour * Math.sin(tt * Math.PI * 6) * 0.05; }
     }
 
     this.composer.render();
