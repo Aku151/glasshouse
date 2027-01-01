@@ -40,23 +40,24 @@ python -m http.server 8010
 - **M1 — the systems slice.** Two Glass Bays, one ailing Glass Orchid, hidden conditions (moisture, warmth, humidity) and four afflictions (parched root, root rot, heat scorch, cold canker) with ambiguous visible symptoms. Instruments, right and wrong treatments, permanent death, day clock, weather with a barometer forecast, save and reload.
 - **M2 — growth and shows.** Trait model, five growth stages, fortnightly show with theme, scoring, three rival houses (four rivals), circuits by rank, purses, Reknown, Seedsman, Blacksmith and the market stall with glut pricing.
 - **M3 — Arcade and breadth.** All keepers, eight bed types, shared steam pressure budget and boiler valves from Rank 5, grafting into named cultivars, seven legal species with individual mechanics, propagation, Wardian shipping and auction from the higher ranks.
-- **M4 — pests and weather.** Full weather set (Heatwave, Frost, Storm, Fog, Smog, Gale), gale pollen drift between neighbouring bays, pest arrival driven by weather and plant weakness, timing-bar capture (live capture keeps parts intact; killing yields scraps), six materials, eight recipes, five-entry Pest Codex, four tools.
-- **M5 — the underworld.** Illegal flora from the Fence, Heat with inspector warning, shakedown and raid thresholds, Reknown bribes, Favour at odds with Reknown, Cellar and Decoy beds, Broken Orchid corruption, Emberfern scorch-shedding.
+- **M4 - pests and weather.** Full weather set (Heatwave, Frost, Storm, Fog, Smog, Gale), gale pollen drift between neighbouring bays, pest arrival driven by weather and plant weakness, timing-bar capture (live capture keeps parts intact; killing yields scraps), six materials, eight recipes, five-entry Pest Codex, four tools. Species hazards are mechanical: a mature **Sopor Lily** can haze you into losing an intervention until you take Smelling Salts; a mature **Snaresnap** takes a cutting, bites the apprentice (two nights off routine watering) or leaves your hand bandaged for a day; a mature **Gravid Pod** self-sows into empty unwarded bays.
+- **M5 - the underworld.** Illegal flora from the Fence, Heat with inspector warning, shakedown and raid thresholds, Reknown bribes, Favour at odds with Reknown and spendable at the Fence on two favours (Heat-cooling quiet word, black-packet illegal seed), Cellar and Decoy beds, Broken Orchid corruption, Emberfern scorch-shedding.
 - **M6 — presentation.** A painted, animated conservatory on Canvas 2D: arched iron-and-glass wall, weather outside and inside, gas lamps, drifting dust, a working riveted boiler with live gauge and firebox, plant renderers per species, symptoms drawn from real state. The Victorian steampunk art direction is complete; the scene is 2D rather than Three.js 3D (see `DESIGN.md` §2).
-- **The Ladder.** Insight from three channels (Cultivation, Market, Workshop), ten ranks from Fenhand to Greenwright, decaying repeat awards, Learned-species trickle, rescue and first-bloom awards, commissions, propagation, the annexe and a routine-care apprentice.
+- **The Ladder.** Insight from three channels (Cultivation, Market, Workshop), ten ranks from Fenhand to Greenwright, decaying repeat awards, Learned-species trickle, rescue and first-bloom awards, commissions, propagation, the annexe and a routine-care apprentice. Keeper relationships now have four real tiers (Cool, Known, Trusted, Confidant): each new tier pays 100 Workshop Insight once, brings a 5/10/15% discount, and adds 1/1/2 stock to every item at restock.
 - **The Post (async multiplayer).** Seeded tenancies with portable codes and invitation links, a deterministic Weekly Tenancy, checksum-protected result cards, a local side-by-side board, and correspondence Show Cards that are re-scored under the host's theme and compete as extra rivals. Zero backend; details and honest limits in `MULTIPLAYER_OPTIONS.md`.
 
 ## Tests
 
 ```powershell
 npm test
-# or: node --test tests/rules.test.mjs tests/share.test.mjs
+# or: node --test tests/rules.test.mjs tests/share.test.mjs tests/mechanics.test.mjs
 ```
 
-42 Node tests under Node (no dependencies).
+47 Node tests under Node (no dependencies).
 
 - **31 rule tests** in `tests/rules.test.mjs`: ambiguity of symptoms, lens reveal rules, recovery by correct treatment and worsening by wrong treatment for each cause, permanent death, action limits, boiler and coal, weather onset and forecast, heatwave pressure, XP decay and rank thresholds, market and glut, illegal sales, shop gating and stock, beds by rank, grafting, implants, pest capture and crafting, propagation, shows and scandals, black market thresholds and hiding, Fence gating, pressure budget, patron commissions, gale drift and Ward sealing, save round-trip, and an end-to-end rescue of the starting orchid.
 - **11 async multiplayer tests** in `tests/share.test.mjs`: tenancy-code round-trip, typo and rules-mismatch refusal, weekly seed boundaries, seeded determinism, same-actions replay, result-card round-trip and tamper refusal, board ordering, Show Card round-trip and local scoring, claim clamping, cards as extra rivals without touching rival arcs, and old-save migration.
+- **5 later-mechanics tests** in `tests/mechanics.test.mjs`: Sopor Lily haze cost and Smelling Salts cure (plus chance 0, too-young Lily, and the minimum-intervention floor), all three Snaresnap hazards and recovery, Gravid Pod self-sowing caps and Ward-bed immunity, Favour spending without Reknown or coin effects, and keeper tiers (first-dealings award, promotion award, discount timing, restock stock bonus, trade-in regard and old-save boolean migration).
 
 ## Project layout
 
@@ -75,6 +76,7 @@ src/render.js         Canvas 2D conservatory, boiler, plants, weather
 src/ui.js             views, instruments, modals, capture timing bar, The Post
 tests/rules.test.mjs  rule tests
 tests/share.test.mjs  async multiplayer tests
+tests/mechanics.test.mjs  species hazards, Favour spending and keeper tiers
 DESIGN.md             decisions, balance tables, where to change each number
 MULTIPLAYER_OPTIONS.md  async multiplayer: what shipped, what was left out and why
 ```

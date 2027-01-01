@@ -1,12 +1,26 @@
 // The Glasshouse — rules engine. Pure state + config in, new state + messages out.
 // No DOM, no storage, no network: everything here is testable under Node.
 
-import { rand, randRange, chance, weightedPick, pick as rngPick } from './rng.js';
+import { rand, randRange, randInt, chance, weightedPick, pick as rngPick } from './rng.js';
 import { award, unlocked, learnedMultiplier, rankFor, nextRank } from './leveling.js';
 import { tenancyCode } from './share.js';
 
 export const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 export const round1 = (v) => Math.round(v * 10) / 10;
+
+// How many interventions the grower can actually make today. A Sopor Lily haze
+// or a bandaged Snaresnap bite each cost one; the day never drops below
+// day.minInterventions, so no combination of hazards can soft-lock a day.
+export function dayCapacity(state, config) {
+  let cap = config.day.interventionsPerDay;
+  if (state.sopor && state.sopor.active) cap -= state.sopor.lost || 1;
+  if (state.snapBite && state.snapBite.days > 0) cap -= state.snapBite.lost || 1;
+  return Math.max(config.day.minInterventions == null ? 1 : config.day.minInterventions, cap);
+}
+
+export function actionsLeft(state, config) {
+  return Math.max(0, dayCapacity(state, config) - state.actionsUsed);
+}
 
 export function addJournal(state, text, kind = 'note') {
   state.journal.push({ day: state.day, text, kind });
@@ -108,6 +122,7 @@ export function newGame(config, opts = {}) {
     day: 1,
     weatherPlan: ['fair'],
     actionsUsed: 0,
+    sopor: null, snapBite: null, apprenticeRestDays: 0,
     coins: config.start.coins, reknown: config.start.reknown,
     heat: 0, favour: 0, heatTier: 0, pendingShakedown: false,
     boiler: { pressure: config.start.pressure, coal: config.start.coal, valve: config.start.valve },
@@ -140,7 +155,7 @@ export function newGame(config, opts = {}) {
   for (const [kid, keeper] of Object.entries(config.shops.list)) {
     state.shop.rel[kid] = 0;
     state.shop.stock[kid] = {};
-    for (const item of keeper.stock || []) state.shop.stock[kid][item.id] = item.stock;
+    for (const item of keeper.stock || []) state.shop.stock[kid][item.id] = shopStockFor(config, 0, item);
   }
 
   // starting stock
@@ -262,7 +277,7 @@ function noteAward(state, config, res, text) {
 
 export function applyAction(state, config, actionId, bedIndex) {
   if (!['water', 'mist', 'stoke'].includes(actionId)) return fail('Unknown action.');
-  if (state.actionsUsed >= config.day.interventionsPerDay) return fail("The day's strength is spent. End the day and take your rest.");
+  if (actionsLeft(state, config) <= 0) return fail("The day's strength is spent. End the day and take your rest.");
   if (actionId === 'stoke') return stokeBoiler(state, config);
   const bed = state.beds[bedIndex];
   if (!bed || !bed.plant) return fail('There is nothing planted in that bay.');
@@ -336,6 +351,22 @@ function grow(state, config, plant, bed, amount) {
 
 // ---------- items, implants, cuttings, seeds ----------
 
+// Smelling Salts are a bench reagent, but a grower caught in Sopor Lily haze
+// can take them to clear their head. This costs no intervention; it only ends
+// the haze and gives back the intervention it was costing.
+export function wakeFromSopor(state, config) {
+  if (!state.sopor || !state.sopor.active) return fail('You are not drowsy.');
+  const itemId = state.sopor.wakeItem || 'reagent_salts';
+  const uses = state.sopor.wakeUses || 1;
+  const item = config.items[itemId];
+  if (!item) return fail('There is nothing to clear your head.');
+  if ((state.inventory.items[itemId] || 0) < uses) return fail(`You need ${item.name} to clear the haze. The Apothecary sells it.`);
+  state.inventory.items[itemId] -= uses;
+  state.sopor.active = false;
+  addJournal(state, `You take ${item.name}. The glasshouse stops swimming and your full strength returns.`, 'act');
+  return { ok: true, message: `The haze lifts. ${item.name} used.` };
+}
+
 export function useItem(state, config, bedIndex, itemId) {
   const count = state.inventory.items[itemId] || 0;
   if (count <= 0) return fail('None left.');
@@ -350,7 +381,7 @@ export function useItem(state, config, bedIndex, itemId) {
   const plant = bed && bed.plant;
   if (!plant) return fail('There is nothing in that bay.');
   if (plant.dead) return fail('The dead keep no remedies.');
-  if (state.actionsUsed >= config.day.interventionsPerDay) return fail("The day's strength is spent. End the day and take your rest.");
+  if (actionsLeft(state, config) <= 0) return fail("The day's strength is spent. End the day and take your rest.");
 
   if (use.type === 'heal') {
     plant.severity = clamp(plant.severity + (use.severity || 0));
@@ -388,7 +419,7 @@ export function applyImplant(state, config, bedIndex, itemId) {
   const plant = livingPlant(state.beds[bedIndex]);
   if (!plant) return fail('Choose a living specimen.');
   if (plant.implants.includes(itemId)) return fail('That specimen already carries one.');
-  if (state.actionsUsed >= config.day.interventionsPerDay) return fail("The day's strength is spent. End the day and take your rest.");
+  if (actionsLeft(state, config) <= 0) return fail("The day's strength is spent. End the day and take your rest.");
   const def = config.implants.list[itemId];
   if (def.vigour) plant.vigour = clamp(plant.vigour + def.vigour);
   if (def.hardiness) plant.traits.hardiness = clamp((plant.traits.hardiness || 0) + def.hardiness);
@@ -404,7 +435,7 @@ export function takeCutting(state, config, bedIndex) {
   const bed = state.beds[bedIndex];
   const plant = livingPlant(bed);
   if (!plant) return fail('There is nothing living in that bay.');
-  if (state.actionsUsed >= config.day.interventionsPerDay) return fail("The day's strength is spent. End the day and take your rest.");
+  if (actionsLeft(state, config) <= 0) return fail("The day's strength is spent. End the day and take your rest.");
   if (plant.growth < config.grafting.cuttingGrowthMin) return fail('Too young to spare a cutting.');
   plant.vigour = clamp(plant.vigour - config.grafting.cuttingVigourCost, 1, 100);
   state.cuttings.push({ species: plant.species, traits: { ...plant.traits }, cultivar: plant.cultivar ? plant.cultivar.name : null, from: plantDisplay(plant, config), extraTags: plant.extraTags || null });
@@ -418,7 +449,7 @@ export function takeSeed(state, config, bedIndex) {
   const plant = livingPlant(state.beds[bedIndex]);
   if (!plant) return fail('There is nothing living in that bay.');
   if (!isBloom(config, plant)) return fail('The specimen must be in bloom before it will set seed.');
-  if (state.actionsUsed >= config.day.interventionsPerDay) return fail("The day's strength is spent. End the day and take your rest.");
+  if (actionsLeft(state, config) <= 0) return fail("The day's strength is spent. End the day and take your rest.");
   const v = 4;
   const traits = {};
   for (const [k, val] of Object.entries(plant.traits)) traits[k] = typeof val === 'number' ? clamp(Math.round(val + randRange(state, -v, v)), 1, 100) : val;
@@ -473,6 +504,11 @@ export function endDay(state, config) {
   const log = [];
   const say = (text, kind = 'note') => { addJournal(state, text, kind); log.push(text); };
   let rankUps = [];
+  let snapBiteTonight = null;
+  let apprenticeRestingTonight = false;
+  // A bandaged hand from yesterday heals after one day; a fresh bite is set below.
+  if (state.snapBite && state.snapBite.days > 0) state.snapBite.days -= 1;
+  if (state.snapBite && state.snapBite.days <= 0) state.snapBite = null;
 
   const rankNow = rankFor(state.insight.total, config).n;
   const cfg = config;
@@ -480,15 +516,21 @@ export function endDay(state, config) {
   const valve = cfg.boiler.valves[String(state.boiler.valve)] || { gain: 1, decay: 1, warmth: 1 };
   const budget = unlocked(state, cfg, 'pressureBudget');
 
-  // Apprentice: routine watering of the thirstiest beds (Rank 9).
+  // Apprentice: routine watering of the thirstiest beds (Rank 9). A Snaresnap
+  // bite keeps the apprentice away from the beds for a few nights.
   if (unlocked(state, cfg, 'apprentice')) {
-    let tended = 0;
-    for (const bed of state.beds) {
-      const p = livingPlant(bed); if (!p) continue;
-      const sp = speciesOf(cfg, p);
-      if (p.moisture < sp.comfort.moisture[0] - 10) { p.moisture = clamp(p.moisture + 16); tended++; }
+    if ((state.apprenticeRestDays || 0) > 0) {
+      apprenticeRestingTonight = true;
+      say(`The apprentice keeps a bandaged hand out of the beds; no routine watering tonight (${state.apprenticeRestDays} more night${state.apprenticeRestDays === 1 ? '' : 's'} of rest).`, 'act');
+    } else {
+      let tended = 0;
+      for (const bed of state.beds) {
+        const p = livingPlant(bed); if (!p) continue;
+        const sp = speciesOf(cfg, p);
+        if (p.moisture < sp.comfort.moisture[0] - 10) { p.moisture = clamp(p.moisture + 16); tended++; }
+      }
+      if (tended > 0) say(`The apprentice waters ${tended === 1 ? 'the thirstiest bay' : `${tended} thirsty bays`} before dawn.`, 'act');
     }
-    if (tended > 0) say(`The apprentice waters ${tended === 1 ? 'the thirstiest bay' : `${tended} thirsty bays`} before dawn.`, 'act');
   }
 
   // Boiler: pressure decays with weather, valve and (once unlocked) total bed demand.
@@ -650,6 +692,30 @@ export function endDay(state, config) {
       say(`The Snaresnap takes a ${cfg.pests.list[target.pestId].name} and snaps shut with a sound you choose not to think about.`, 'act');
     }
 
+    // A mature Snaresnap is a hazard as well as pest control. One thing a night:
+    // it goes for a cutting in reach; failing that, the apprentice or your hand.
+    if (sp.snap && plant.growth + 1e-9 >= (sp.snap.minGrowth || 60) && !bt.ward) {
+      const snap = sp.snap;
+      if (state.cuttings.length > 0) {
+        if (chance(state, snap.cuttingChance || 0)) {
+          const lost = state.cuttings.splice(randInt(state, state.cuttings.length), 1)[0];
+          const lsp = cfg.species[lost.species];
+          say(`The Snaresnap snaps shut on a cutting left within reach. A ${lsp ? lsp.name : 'cutting'} is gone, paper packet and all.`, 'act');
+        }
+      } else {
+        let took = false;
+        if (unlocked(state, cfg, 'apprentice') && (state.apprenticeRestDays || 0) <= 0 && chance(state, snap.apprenticeChance || 0)) {
+          state.apprenticeRestDays = snap.apprenticeRestDays || 2;
+          say(`The apprentice reaches too near the Snaresnap and snatches back a bitten hand. They will keep away from the beds for ${state.apprenticeRestDays} nights.`, 'act');
+          took = true;
+        }
+        if (!took && chance(state, snap.fingerChance || 0)) {
+          snapBiteTonight = snap.lost || 1;
+          say('A Snaresnap snaps at your hand while you reach past it. The bandage will cost you one intervention tomorrow.', 'act');
+        }
+      }
+    }
+
     if (pestCount(plant) >= cfg.pests.maxPerBed) continue;
     if (plant.wardDays > 0) continue;
     if (bt.ward) continue; // quarantine bays keep pests out
@@ -676,6 +742,27 @@ export function endDay(state, config) {
     }
   }
 
+  // Gravid Pods do not stay where they are put: a mature pod splits in the
+  // night and a seed takes root in the first empty, unwarded bay.
+  for (const bed of state.beds) {
+    const plant = livingPlant(bed);
+    if (!plant) continue;
+    const sp = speciesOf(cfg, plant);
+    const ss = sp.selfSow;
+    if (!ss || plant.growth + 1e-9 < (ss.minGrowth || 80)) continue;
+    if ((plant.selfSown || 0) >= (ss.maxPerPlant || 2)) continue;
+    const live = state.beds.filter((b) => { const lp = livingPlant(b); return lp && lp.species === plant.species; }).length;
+    if (live >= (ss.maxPlants || 5)) continue;
+    const empty = state.beds.find((b) => !b.plant && !bedTypeOf(cfg, b).ward);
+    if (!empty) continue;
+    if (!chance(state, ss.chance == null ? 0.35 : ss.chance)) continue;
+    const child = makePlant(state, cfg, plant.species, { growth: 4, vigour: 70 });
+    child.selfSown = true;
+    empty.plant = child;
+    plant.selfSown = (plant.selfSown || 0) + 1;
+    say(`A pod on the ${plantDisplay(plant, cfg)} splits in the night. Its seed has taken root in ${bedName(state, state.beds.indexOf(empty))}, whether you meant it to or not.`, 'act');
+  }
+
   // Heat decays; thresholds may bring the law.
   const bm = cfg.blackMarket;
   state.heat = round1(Math.max(0, state.heat - bm.heatDecay));
@@ -691,6 +778,19 @@ export function endDay(state, config) {
   // The night passes; a new day begins.
   state.day += 1;
   state.actionsUsed = 0;
+  // A rest night actually served reduces the apprentice's remaining nights;
+  // a fresh bite tonight (only possible when they were not resting) keeps its full count.
+  if (apprenticeRestingTonight && state.apprenticeRestDays > 0) state.apprenticeRestDays -= 1;
+  state.snapBite = snapBiteTonight ? { days: 1, lost: snapBiteTonight } : null;
+
+  // Sopor Lily perfume settles over the glasshouse by morning. It can cost an
+  // intervention unless the grower takes the wakeful salts named in config.
+  const soporNow = rollSopor(state, cfg);
+  if (soporNow) {
+    const salts = cfg.items[soporNow.wakeItem];
+    say(`The Sopor Lily’s perfume lies heavy in the glasshouse. Your eyelids will not stay open: one intervention fewer today${salts ? `, unless you take ${salts.name}` : ''}.`, 'act');
+  }
+
   const prevWeather = state.weather;
   state.weatherPlan.shift();
   state.weatherPlan.push(drawWeather(state, cfg, state.weatherPlan[state.weatherPlan.length - 1]));
@@ -731,6 +831,20 @@ export function endDay(state, config) {
   if (rankAfter > rankNow && rankUps.length === 0) rankUps.push(rankFor(state.insight.total, cfg));
   if (rankUps.length) state.pendingRankUp = rankUps[rankUps.length - 1].n;
   return { ok: true, log, rankUps };
+}
+
+function rollSopor(state, config) {
+  let hit = null;
+  for (let i = 0; i < state.beds.length && !hit; i++) {
+    const p = livingPlant(state.beds[i]); if (!p) continue;
+    const sp = speciesOf(config, p); const s = sp.sopor; if (!s) continue;
+    if (p.growth + 1e-9 < (s.minGrowth || 0)) continue;
+    if (chance(state, s.chance == null ? 0.35 : s.chance)) {
+      hit = { active: true, lost: s.lost || 1, sourceBed: i, wakeItem: s.wakeItem || 'reagent_salts', wakeUses: s.wakeUses || 1 };
+    }
+  }
+  state.sopor = hit;
+  return hit;
 }
 
 function driftPollen(state, config, say) {
@@ -827,11 +941,84 @@ export function resolveShakedown(state, config, accept) {
   return { ok: true, message: 'Paid.' };
 }
 
+// Favour is standing with the alley. It can be spent at the Fence on rewards
+// listed in blackMarket.favourShop; every reward is data, not a code branch.
+export function spendFavour(state, config, rewardId) {
+  const reward = (config.blackMarket.favourShop || []).find((r) => r.id === rewardId);
+  if (!reward) return fail('The Fence does not owe you that.');
+  if ((state.favour || 0) < reward.cost) return fail(`That favour costs ${reward.cost} Favour. You have ${Math.floor(state.favour || 0)}.`);
+  if (reward.effect === 'coolHeat') {
+    state.heat = round1(Math.max(0, state.heat - (reward.amount || 0)));
+    state.favour -= reward.cost;
+    addJournal(state, `${reward.name}: a message is passed under a door. The alley settles its debt; Heat falls to ${state.heat}. (Favour -${reward.cost}.)`, 'dark');
+  } else if (reward.effect === 'illegalSeed') {
+    const pool = Object.keys(config.species).filter((id) => config.species[id].illegal);
+    if (!pool.length) return fail('No illegal seed is to be had.');
+    const sid = pool[randInt(state, pool.length)];
+    const sp = config.species[sid];
+    state.seeds.push({ species: sid, traits: rollTraits(state, config, sp) });
+    state.favour -= reward.cost;
+    addJournal(state, `${reward.name}: a twist of black paper changes hands. Inside is a ${sp.name} seed. (Favour -${reward.cost}.)`, 'dark');
+  } else return fail('Unknown favour.');
+  return { ok: true, message: reward.prose || 'Favour spent.' };
+}
+
 // ---------- shops, trading, restocking ----------
+
+export function relTierDef(config, rel) {
+  let t = config.shops.relTiers[0];
+  for (const r of config.shops.relTiers) if (rel >= r.at) t = r;
+  return t;
+}
+
+export function relTierIndex(config, rel) {
+  let idx = 0;
+  config.shops.relTiers.forEach((r, k) => { if (rel >= r.at) idx = k; });
+  return idx;
+}
+
+// Relationship perks: a discount on purchases and extra stock when the Arcade
+// restocks. Both are read from the current tier in config.shops.relTiers.
+export function shopPrice(state, config, keeperId, item) {
+  const tier = relTierDef(config, (state.shop.rel && state.shop.rel[keeperId]) || 0);
+  const discount = Math.max(0, Math.min(0.9, tier.discount || 0));
+  return Math.max(1, Math.round(item.price * (1 - discount)));
+}
+
+export function shopStockFor(config, rel, item) {
+  const tier = relTierDef(config, rel || 0);
+  return Math.max(0, (item.stock || 0) + (tier.stockBonus || 0));
+}
+
+// Raise regard after a purchase or trade and pay the once-only Workshop Insight
+// for every new tier reached. Returns the last award result (or null).
+export function noteRelationship(state, config, keeperId, delta) {
+  const keeper = config.shops.list[keeperId];
+  if (!keeper) return null;
+  const rel = (state.shop.rel[keeperId] || 0) + delta;
+  state.shop.rel[keeperId] = rel;
+  const idx = relTierIndex(config, rel);
+  const paid = typeof state.flags.merchantTiers[keeperId] === 'number' ? state.flags.merchantTiers[keeperId] : -1;
+  let last = null;
+  for (let k = Math.max(0, paid + 1); k <= idx; k++) {
+    const tier = config.shops.relTiers[k];
+    state.flags.merchantTiers[keeperId] = k;
+    const res = award(state, config, {
+      key: `merchant:${keeperId}:t${k}`, base: config.insight.workshop.newMerchantTier,
+      channel: 'workshop', label: `new keeper tier - ${keeper.name}, ${tier.name}`, once: true,
+    });
+    if (res.xp > 0) {
+      addJournal(state, `${keeper.keeper || keeper.name} now counts you ${tier.name}. Insight +${res.xp} (${res.channel}).`, 'insight');
+      last = res;
+    }
+  }
+  return last;
+}
 
 export function restock(state, config) {
   for (const [kid, keeper] of Object.entries(config.shops.list)) {
-    for (const item of keeper.stock || []) state.shop.stock[kid][item.id] = item.stock;
+    const rel = state.shop.rel[kid] || 0;
+    for (const item of keeper.stock || []) state.shop.stock[kid][item.id] = shopStockFor(config, rel, item);
   }
   state.glut = {};
   state.seedsSoldThisCycle = {};
@@ -853,7 +1040,8 @@ export function buyItem(state, config, keeperId, itemId) {
   if (rank < (item.rankReq || 1)) return fail(`${item.name} is kept for a more experienced grower.`);
   const stock = state.shop.stock[keeperId][itemId] || 0;
   if (stock <= 0) return fail('Sold out until the next restock.');
-  if (state.coins < item.price) return fail('Not enough sovereigns.');
+  const price = shopPrice(state, config, keeperId, item);
+  if (state.coins < price) return fail('Not enough sovereigns.');
   // apply
   if (item.kind === 'item') {
     state.inventory.items[item.itemId] = (state.inventory.items[item.itemId] || 0) + 1;
@@ -869,20 +1057,14 @@ export function buyItem(state, config, keeperId, itemId) {
     else return fail('Unknown service.');
   } else return fail('Unknown goods.');
 
-  state.coins -= item.price;
+  state.coins -= price;
   state.shop.stock[keeperId][itemId] = stock - 1;
-  state.shop.rel[keeperId] = (state.shop.rel[keeperId] || 0) + config.shops.relPerPurchase;
-  addJournal(state, `You buy ${item.name} from ${keeper.name} for ${item.price} sovereigns.`, 'shop');
+  addJournal(state, `You buy ${item.name} from ${keeper.name} for ${price} sovereigns.`, 'shop');
 
-  // Workshop Insight: first dealings with a keeper
-  let rankUp = null;
-  if (!state.flags.merchantTiers[keeperId]) {
-    state.flags.merchantTiers[keeperId] = true;
-    const res = award(state, config, { key: `merchant:${keeperId}`, base: config.insight.workshop.newMerchantTier, channel: 'workshop', label: `first dealings — ${keeper.name}`, once: true });
-    if (res.xp > 0) { addJournal(state, `A new counter opens to you. Insight +${res.xp} (${res.channel}).`, 'insight'); }
-    rankUp = res.rankUp;
-  }
-  if (rankUp) state.pendingRankUp = rankUp.n;
+  // Workshop Insight: each new keeper relationship tier pays 100 once. The
+  // first purchase reaches the opening "Cool" tier, preserving first dealings.
+  const res = noteRelationship(state, config, keeperId, config.shops.relPerPurchase || 1);
+  if (res && res.rankUp) state.pendingRankUp = res.rankUp.n;
   return { ok: true, message: `Bought ${item.name}.` };
 }
 
@@ -894,8 +1076,9 @@ export function sellPart(state, config, partId, qty = 1) {
   if (price <= 0) return fail('Mrs. Wicker turns her nose up at it.');
   state.parts[partId] -= q;
   state.coins += price;
-  state.shop.rel.apothecary = (state.shop.rel.apothecary || 0) + config.shops.relPerTrade;
   addJournal(state, `Mrs. Wicker counts out ${price} sovereigns for ${q} × ${config.materials[partId].name}.`, 'shop');
+  const res = noteRelationship(state, config, 'apothecary', config.shops.relPerTrade || 1);
+  if (res && res.rankUp) state.pendingRankUp = res.rankUp.n;
   return { ok: true, message: 'Sold.' };
 }
 
@@ -912,8 +1095,9 @@ export function sellCutting(state, config, index) {
   const price = cuttingValue(config, entry);
   state.cuttings.splice(index, 1);
   state.coins += price;
-  state.shop.rel.seedsman = (state.shop.rel.seedsman || 0) + config.shops.relPerTrade;
   addJournal(state, `Old Pell takes the ${sp.name} cutting for ${price} sovereigns.`, 'shop');
+  const res = noteRelationship(state, config, 'seedsman', config.shops.relPerTrade || 1);
+  if (res && res.rankUp) state.pendingRankUp = res.rankUp.n;
   return { ok: true, message: 'Sold.' };
 }
 
@@ -1090,7 +1274,7 @@ export function graft(state, config, bedA, bedB) {
   const a = livingPlant(state.beds[bedA]); const b = livingPlant(state.beds[bedB]);
   if (!a || !b) return fail('Both bays must hold a living specimen.');
   if (a.growth < 25 || b.growth < 25) return fail('Both parents must be at least growing stage.');
-  if (state.actionsUsed >= config.day.interventionsPerDay) return fail("The day's strength is spent. End the day and take your rest.");
+  if (actionsLeft(state, config) <= 0) return fail("The day's strength is spent. End the day and take your rest.");
   const spA = speciesOf(config, a); const spB = speciesOf(config, b);
   const g = config.grafting;
   const traits = {};

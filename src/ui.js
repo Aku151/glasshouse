@@ -137,6 +137,19 @@ export class UI {
       out += `<div class="alert" role="status"><div class="alert-text"><b>A man in a good coat</b> is waiting by the boiler. He says he can make the Heat go away and keep the constable's book closed — for <b>${cost} Reknown</b>.</div>
         <div class="alert-actions"><button class="btn small primary" data-action="shakedown" data-accept="1" ${s.reknown < cost ? 'disabled' : ''}>Pay ${cost} Reknown</button><button class="btn small ghost" data-action="shakedown" data-accept="0">Refuse him</button></div></div>`;
     }
+    if (s.sopor && s.sopor.active) {
+      const item = cfg.items[s.sopor.wakeItem || 'reagent_salts'];
+      const have = item ? (s.inventory.items[s.sopor.wakeItem || 'reagent_salts'] || 0) : 0;
+      const uses = s.sopor.wakeUses || 1;
+      out += `<div class="alert gold" role="status"><div class="alert-text"><b>The Sopor Lily’s haze.</b> Your eyelids are heavy and one intervention is lost today.${item ? ` ${have > 0 ? `${have} × ${esc(item.name)} in the cabinet.` : `You have no ${esc(item.name)}; the Apothecary sells it.`}` : ''}</div>
+        ${item ? `<div class="alert-actions"><button class="btn small primary" data-action="wake-sopor" ${have < uses ? 'disabled' : ''}>Take ${esc(item.name)}</button></div>` : ''}</div>`;
+    }
+    if (s.snapBite && s.snapBite.days > 0) {
+      out += `<div class="alert" role="status"><div class="alert-text"><b>A Snaresnap’s bite.</b> Your hand is bandaged; one intervention is lost today. It will heal by tomorrow.</div></div>`;
+    }
+    if (s.apprenticeRestDays > 0) {
+      out += `<div class="alert" role="status"><div class="alert-text"><b>The apprentice is resting a bitten hand.</b> No routine watering for ${s.apprenticeRestDays} more night${s.apprenticeRestDays === 1 ? '' : 's'}.</div></div>`;
+    }
     if (s.showBanUntilDay > s.day) {
       out += `<div class="alert gold" role="status"><div class="alert-text">Your name is off the show entries until <b>Day ${s.showBanUntilDay}</b>.</div></div>`;
     }
@@ -207,7 +220,7 @@ export class UI {
     const i = this.app.selectedBed; const bed = s.beds[i];
     if (!bed) return '';
     const bt = R.bedTypeOf(cfg, bed); const p = bed.plant;
-    const spent = s.actionsUsed >= cfg.day.interventionsPerDay;
+    const spent = R.actionsLeft(s, cfg) <= 0;
     let inner = '';
     if (!p) {
       inner += `<div class="specimen-head"><div><h2 class="plant-name">Empty soil</h2><div class="plant-latin">${esc(bt.name)} · ${esc(R.bedName(s, i))}</div></div></div>`;
@@ -313,8 +326,15 @@ export class UI {
   renderInterventionCard() {
     const { config: cfg, state: s } = this.app;
     const i = this.app.selectedBed; const bed = s.beds[i]; const p = bed && bed.plant;
-    const max = cfg.day.interventionsPerDay; const left = Math.max(0, max - s.actionsUsed);
+    const max = R.dayCapacity(s, cfg); const left = R.actionsLeft(s, cfg);
     const spent = left <= 0;
+    const lostNote = max < cfg.day.interventionsPerDay
+      ? (s.sopor && s.sopor.active && s.snapBite && s.snapBite.days > 0
+        ? ' The Sopor haze and a bandaged hand cost you both lost interventions.'
+        : s.sopor && s.sopor.active
+          ? ' The Sopor haze costs you one intervention.'
+          : ' A bandaged hand costs you one intervention.')
+      : '';
     const pips = Array.from({ length: max }, (_, k) => `<span class="pip${k < left ? ' filled' : ''}"></span>`).join('');
     const noPlant = !p || p.dead;
     const valveOk = unlocked(s, cfg, 'pressureBudget');
@@ -331,7 +351,7 @@ export class UI {
       <div class="valve-row" role="group" aria-label="Boiler valve">${vbtns}</div>
       <p class="note-line">${valveOk ? `Valve: ${esc(valve.name)}. ${esc(valve.desc)} Bed demand ${one(demand)}. Boiler pressure ${Math.round(s.boiler.pressure)}.` : `Boiler pressure ${Math.round(s.boiler.pressure)} · coal ${s.boiler.coal}. The pressure budget and bed valves open at Rank 5 (Graftsmith); until then the fire warms every bay alike.`}</p>
       <button class="btn primary full big end-day" data-action="end-day">End the day</button>
-      <p class="note-line">${spent ? "The day's strength is spent. End the day and take your rest." : `${left} intervention${left === 1 ? '' : 's'} left today. Instruments cost nothing but time.`}</p>
+      <p class="note-line">${spent ? "The day's strength is spent. End the day and take your rest." : `${left} intervention${left === 1 ? '' : 's'} left today. Instruments cost nothing but time.`}${lostNote}</p>
     </section>`;
   }
 
@@ -513,15 +533,17 @@ export class UI {
     const rank = rankFor(s.insight.total, cfg).n;
     return keeper.stock.map((item) => {
       const left = s.shop.stock[keeperId] ? (s.shop.stock[keeperId][item.id] || 0) : 0;
+      const price = R.shopPrice(s, cfg, keeperId, item);
       const rankOk = rank >= (keeper.rankReq || 1) && rank >= (item.rankReq || 1);
       let reason = '';
       if (!rankOk) reason = `Rank ${item.rankReq || keeper.rankReq}`;
       else if (left <= 0) reason = 'Sold out';
-      else if (s.coins < item.price) reason = 'Too dear';
+      else if (s.coins < price) reason = 'Too dear';
       const already = item.kind === 'tool' && s.tools[item.toolId];
+      const cut = price < item.price ? ` <span class="muted small" title="Keeper relationship discount">was ${fmt(item.price)}</span>` : '';
       return `<div class="stock-row">
         <div class="stock-info"><div class="stock-name">${esc(item.name)}${already ? ' <span class="chip good">Owned</span>' : ''}</div><div class="stock-desc">${esc(this.itemDescription(cfg, s, item))}</div></div>
-        <div class="stock-side"><span class="price">${fmt(item.price)} sovereigns</span><span class="stock-left">${left > 0 ? `${left} left this cycle` : 'none left'}</span>
+        <div class="stock-side"><span class="price">${fmt(price)} sovereigns${cut}</span><span class="stock-left">${left > 0 ? `${left} left this cycle` : 'none left'}</span>
           <button class="btn small${!reason ? ' primary' : ''}" data-action="buy" data-keeper="${keeperId}" data-item="${item.id}" ${!reason && !already ? '' : 'disabled'}>${already ? 'Owned' : reason || 'Buy'}</button></div>
       </div>`;
     }).join('');
@@ -543,7 +565,14 @@ export class UI {
     let content = '';
     const rel = s.shop.rel[tab] || 0;
     const relName = R.relTier(cfg, rel);
-    const relPct = Math.min(100, Math.round(rel / 40 * 100));
+    const relDef = R.relTierDef(cfg, rel);
+    const nextTier = cfg.shops.relTiers.find((t) => rel < t.at);
+    const relPct = nextTier ? Math.max(0, Math.min(100, Math.round((rel - relDef.at) / (nextTier.at - relDef.at) * 100))) : 100;
+    const perkBits = [];
+    if (relDef.discount) perkBits.push(`${Math.round(relDef.discount * 100)}% off`);
+    if (relDef.stockBonus) perkBits.push(`+${relDef.stockBonus} stock`);
+    const perkText = perkBits.length ? perkBits.join(' · ') : 'no discount yet';
+    const nextText = nextTier ? `${nextTier.at - rel} more regard to ${esc(nextTier.name)}` : 'the highest regard';
     let head = '';
     if (tab === 'stall') {
       head = `<div class="keeper-head"><div><h2 class="keeper-name">${esc(k.name)}</h2><div class="keeper-by">${esc(k.keeper)}</div><p class="keeper-tagline">${esc(k.tagline)}</p></div></div>`;
@@ -551,7 +580,7 @@ export class UI {
       head = `<div class="keeper-head"><div><h2 class="keeper-name">${esc(k.name)}</h2><div class="keeper-by">${esc(k.keeper)}</div><p class="keeper-tagline">${esc(k.tagline)}</p></div></div>`;
     } else {
       head = `<div class="keeper-head"><div><h2 class="keeper-name">${esc(k.name)}</h2><div class="keeper-by">${esc(k.keeper)}</div><p class="keeper-tagline">${esc(k.tagline)}</p><p class="keeper-wants"><b>Wants:</b> ${esc(k.wants)}</p></div>
-        <div class="rel"><div class="rel-top"><span>Relationship</span><b>${esc(relName)}</b></div><div class="meter" style="margin-top:6px"><div class="meter-fill gold" style="width:${relPct}%"></div></div><div class="rel-top" style="margin-top:4px"><span>${rel} regard</span><span>${s.day >= s.shop.restockDay ? '' : `restocks Day ${s.shop.restockDay}`}</span></div></div></div>`;
+        <div class="rel"><div class="rel-top"><span>Relationship</span><b>${esc(relName)}</b></div><div class="meter" style="margin-top:6px"><div class="meter-fill gold" style="width:${relPct}%"></div></div><div class="rel-top" style="margin-top:4px"><span>${rel} regard · ${esc(perkText)}</span><span>${nextTier ? nextText : 'Confidant'}</span></div><div class="rel-top" style="margin-top:2px"><span>${s.day >= s.shop.restockDay ? '' : `Restocks Day ${s.shop.restockDay}`}</span><span>Each new tier pays 100 Insight</span></div></div></div>`;
     }
     content += head;
     if (tab === 'stall') content += this.renderStallTab();
@@ -560,7 +589,7 @@ export class UI {
     else if (tab === 'apothecary') content += this.renderApothecaryTab();
     else if (tab === 'seedsman') content += this.renderSeedsmanTab();
     else if (tab === 'graftworks') content += `<div class="section-title">Implants &amp; prosthetics</div><div class="stock-list">${this.stockRows(tab)}</div><p class="note-line">Implants are fitted to a living specimen from the Bench. They drink steam and rust in damp beds; the shows judge natural form, and a scandal costs Reknown and a show ban.</p>`;
-    else content += `<div class="stock-list">${this.stockRows(tab)}</div><p class="note-line">Buying raises your regard with ${esc(k.keeper)}. First dealings with any keeper pay 100 Insight (Workshop).</p>`;
+    else content += `<div class="stock-list">${this.stockRows(tab)}</div><p class="note-line">Buying raises your regard with ${esc(k.keeper)}; part-exchange raises it too. Each new tier - Known at 8 regard, Trusted at 20, Confidant at 40 - pays 100 Insight (Workshop) once and brings a permanent discount and more stock at each restock.</p>`;
     return `<div class="view-head"><div><h1 class="view-title">The Arcade</h1><div class="view-sub">Shops under iron and glass. Stock restocks on the show cycle${s.day >= s.shop.restockDay ? '' : ` — next on Day ${s.shop.restockDay}`}. Each keeper remembers how they have been treated.</div></div></div>
       <div class="arcade-tabs" role="tablist" aria-label="Keepers">${tabs}</div>
       <section class="card arcade-card" role="tabpanel">${content}</section>`;
@@ -612,6 +641,14 @@ export class UI {
     });
     out += rows || `<p class="empty-note">No illegal blooms are ready. The Fence buys only what has flowered.</p>`;
     out += `<p class="note-line">A Cellar Bed hides three parts in four of the Heat; a Decoy Bay holding honest plants masks the rest. Broken Orchid corrupts the beds beside it; Emberfern sheds scorch.</p>`;
+    out += `<div class="section-title">Favours owed to you</div>`;
+    const rewards = cfg.blackMarket.favourShop || [];
+    if (!rewards.length) out += `<p class="empty-note">The alley owes you nothing yet.</p>`;
+    for (const r of rewards) {
+      const can = (s.favour || 0) >= r.cost;
+      out += `<div class="trade-row"><span class="tr-name"><b>${esc(r.name)}</b> <span class="chip dark">${r.cost} Favour</span><span class="muted small">${esc(r.desc)}</span></span><button class="btn small${can ? ' primary' : ''}" data-action="spend-favour" data-reward="${esc(r.id)}" ${can ? '' : 'disabled'} title="${can ? 'Spend Favour' : `Needs ${r.cost} Favour`}">${can ? 'Call it in' : `Needs ${r.cost} Favour`}</button></div>`;
+    }
+    out += `<p class="note-line">Favour is what the alley thinks of you. Spending it never touches Reknown; earning it at the Fence still sours the public.</p>`;
     out += `<div class="section-title">Seeds under the counter</div><div class="stock-list">${this.stockRows('fence')}</div>`;
     return out;
   }
@@ -888,7 +925,7 @@ export class UI {
       const opts = s.beds.map((b, i) => R.livingPlant(b) ? `<option value="${i}">${esc(R.bedName(s, i))} — ${esc(R.plantDisplay(b.plant, cfg))} (${esc(R.stageFor(cfg, b.plant.growth).name)})</option>` : '').join('');
       const n = s.beds.filter((b) => R.livingPlant(b)).length;
       grafting = n >= 2 ? `<div class="graft-form"><label class="field">First parent<select id="graft-a" class="field">${opts}</select></label><span class="graft-x">×</span><label class="field">Second parent<select id="graft-b" class="field">${opts}</select></label></div>
-        <div class="specimen-actions"><button class="btn small primary" data-action="graft" ${s.actionsUsed >= cfg.day.interventionsPerDay ? 'disabled' : ''}>Graft them</button><span class="note-line" style="margin:0;align-self:center">Both parents must be at least growing. Traits blend with a jitter of ±${cfg.grafting.jitter}; tags combine; a mixed-species child gains +1 rarity. Costs one intervention.</span></div>`
+        <div class="specimen-actions"><button class="btn small primary" data-action="graft" ${R.actionsLeft(s, cfg) <= 0 ? 'disabled' : ''}>Graft them</button><span class="note-line" style="margin:0;align-self:center">Both parents must be at least growing. Traits blend with a jitter of ±${cfg.grafting.jitter}; tags combine; a mixed-species child gains +1 rarity. Costs one intervention.</span></div>`
         : `<p class="empty-note">Two living specimens are needed for a graft, and you have ${n}.</p>`;
     }
     // implants
@@ -899,7 +936,7 @@ export class UI {
       for (const [id, n] of owned) {
         const targets = s.beds.map((b, i) => {
           const p = R.livingPlant(b); if (!p || p.implants.includes(id)) return '';
-          return `<button class="btn tiny" data-action="fit-implant" data-item="${id}" data-bed="${i}" ${s.actionsUsed >= cfg.day.interventionsPerDay ? 'disabled' : ''}>Fit to ${esc(R.plantDisplay(p, cfg))}</button>`;
+          return `<button class="btn tiny" data-action="fit-implant" data-item="${id}" data-bed="${i}" ${R.actionsLeft(s, cfg) <= 0 ? 'disabled' : ''}>Fit to ${esc(R.plantDisplay(p, cfg))}</button>`;
         }).join(' ');
         implants += `<div class="recipe-row"><div><div class="recipe-name">${esc(cfg.items[id].name)} ×${n}</div><div class="muted small">${esc(cfg.items[id].desc)}</div></div><div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">${targets || '<span class="muted small">No eligible specimen</span>'}</div></div>`;
       }
@@ -1042,8 +1079,10 @@ export class UI {
       case 'graft': { const a = document.getElementById('graft-a'), b = document.getElementById('graft-b'); if (!a || !b) break; const res = R.graft(s, cfg, Number(a.value), Number(b.value)); if (res.ok) { app.selectedBed = Number(a.value); doCommit(); this._toast(res.message); } else this._toast(res.message); break; }
       case 'fit-implant': { const res = R.applyImplant(s, cfg, Number(target.dataset.bed), target.dataset.item); if (res.ok) doCommit(); else this._toast(res.message); break; }
       case 'shakedown': { const res = R.resolveShakedown(s, cfg, target.dataset.accept === '1'); if (res.ok) doCommit(); else this._toast(res.message); break; }
+      case 'wake-sopor': { const res = R.wakeFromSopor(s, cfg); if (res.ok) { doCommit(); this._toast(res.message); } else this._toast(res.message); break; }
+      case 'spend-favour': { const res = R.spendFavour(s, cfg, target.dataset.reward); if (res.ok) { doCommit(); this._toast(res.message); } else this._toast(res.message); break; }
       case 'capture-start': {
-        if (s.actionsUsed >= cfg.day.interventionsPerDay) { this._toast("The day's strength is spent."); break; }
+        if (R.actionsLeft(s, cfg) <= 0) { this._toast("The day's strength is spent."); break; }
         const bed = s.beds[Number(target.dataset.bed)]; const p = R.livingPlant(bed);
         if (!p || !(p.pests || []).some((x) => x.pestId === target.dataset.pest && x.count > 0)) { this._toast('The pest is gone.'); break; }
         app.capture = { bedIndex: Number(target.dataset.bed), pestId: target.dataset.pest, lamp: false, startedAt: performance.now(), result: null, pos: 0 };

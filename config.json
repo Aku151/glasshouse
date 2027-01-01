@@ -7,6 +7,7 @@
   "save": { "key": "glasshouse.save.v1", "schema": 1 },
   "day": {
     "interventionsPerDay": 2,
+    "minInterventions": 1,
     "showIntervalDays": 14,
     "firstShowDay": 12
   },
@@ -285,6 +286,7 @@
       "palette": { "leaf": "#5f8370", "bloom": "#f3efe2", "accent": "#e6d7a0", "glow": "#fff3c4" },
       "pestSusceptibility": { "glass_midge": 0.7, "soot_moth": 0.8 },
       "perfume": { "range": 1, "reduction": 0.45 },
+      "sopor": { "minGrowth": 25, "chance": 0.35, "lost": 1, "wakeItem": "reagent_salts", "wakeUses": 1 },
       "mechanic": "Its perfume smothers pests in this bay and the next; linger too long and it will smother you too."
     },
     "snaresnap": {
@@ -296,7 +298,8 @@
       "palette": { "leaf": "#5c7a4c", "bloom": "#a62f3a", "accent": "#e3c66b", "glow": "#d84a4a" },
       "pestSusceptibility": { "bell_wasp": 1.0, "brass_aphid": 1.2 },
       "eatsPests": true,
-      "mechanic": "It eats pests — and will take a finger, a cutting, or an apprentice who lingers."
+      "snap": { "minGrowth": 60, "cuttingChance": 0.25, "apprenticeChance": 0.2, "apprenticeRestDays": 2, "fingerChance": 0.15, "lost": 1 },
+      "mechanic": "It eats pests - and will take a finger, a cutting, or an apprentice who lingers."
     },
     "whisperleaf": {
       "name": "Whisperleaf", "latin": "Folium susurrans", "rarity": 6, "guidePrice": 44, "seedPrice": 30, "seedRank": 4, "growthPerDay": 6.0,
@@ -318,6 +321,7 @@
       "palette": { "leaf": "#557a45", "bloom": "#a7c24e", "accent": "#3c4d22", "glow": "#b9d85a" },
       "pestSusceptibility": { "brass_aphid": 0.8 },
       "heatGrow": 10, "heatSale": 15, "fenceMult": 3.2,
+      "selfSow": { "minGrowth": 80, "chance": 0.35, "maxPerPlant": 2, "maxPlants": 5 },
       "mechanic": "Its seeds do not stay where they are put."
     },
     "emberdust_poppy": {
@@ -450,7 +454,7 @@
   ],
   "shops": {
     "relPerPurchase": 1, "relPerTrade": 1,
-    "relTiers": [ { "at": 0, "name": "Cool" }, { "at": 8, "name": "Known" }, { "at": 20, "name": "Trusted" }, { "at": 40, "name": "Confidant" } ],
+    "relTiers": [ { "at": 0, "name": "Cool", "discount": 0, "stockBonus": 0 }, { "at": 8, "name": "Known", "discount": 0.05, "stockBonus": 1 }, { "at": 20, "name": "Trusted", "discount": 0.1, "stockBonus": 1 }, { "at": 40, "name": "Confidant", "discount": 0.15, "stockBonus": 2 } ],
     "list": {
       "stall": {
         "name": "The Market Stall", "keeper": "Your own trestle table", "rankReq": 1, "tab": "Stall", "tagline": "Where the ordinary world buys what you grow.", "wants": "Nothing but your best blooms."
@@ -526,7 +530,11 @@
     "inspectorAt": 25, "shakedownAt": 50, "raidAt": 80,
     "heatDecay": 1.2, "bribeHeatTo": 12, "favourPerSale": 4, "reknownLossPerFavour": 0.5,
     "raidFineFraction": 0.25, "raidHeatTo": 15, "raidBanDays": 14,
-    "maxIllegalBedsForDecoy": true
+    "maxIllegalBedsForDecoy": true,
+    "favourShop": [
+      { "id": "quiet_word", "name": "A quiet word", "cost": 6, "effect": "coolHeat", "amount": 15, "desc": "A message passed under a door. Heat falls by 15.", "prose": "A quiet word is passed. The Heat eases." },
+      { "id": "black_packet", "name": "A black packet", "cost": 5, "effect": "illegalSeed", "desc": "One seed of an illegal species, chosen by the alley. No coin changes hands; Heat only attaches once it is grown or sold.", "prose": "A black packet is pressed into your hand." }
+    ]
   },
   "drift": { "chance": 0.35, "variegationGain": 3 },
   "market": {

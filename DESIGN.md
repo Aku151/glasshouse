@@ -133,17 +133,17 @@ Numeric traits `vigour` (innate hardiness of line — currently used as a rolled
 | `lantern_bloom` | Lantern Bloom | 4 | 38 | 24 / 1 | 5.4 | 38–70 | 46–74 | 42–62 | glow, pale | Growth ×0.7 and dim bulbs unless an adjacent living bay holds a species tagged `glow`. |
 | `rustcap` | Rustcap | 2 | 18 | 9 / 2 | 6.2 | 55–85 | 65–92 | 24–48 | dark, soot, deep | Adds `boiler.rustcapDrain` (1.6) pressure decay per day per living Rustcap. |
 | `mimic_vine` | Mimic Vine | 4 | 42 | 26 / 2 | 6.0 | 34–68 | 42–74 | 40–64 | climber, deceptive | Lens shows another cause's sick text (deterministic pick per episode). |
-| `sopor_lily` | Sopor Lily | 5 | 52 | 32 / 3 | 5.0 | 40–72 | 50–80 | 42–62 | pale, fragrant, deep | Multiplies pest arrival chance by 0.55 for its own and adjacent bays (`perfume.reduction` 0.45). |
-| `snaresnap` | Snaresnap | 5 | 48 | 30 / 4 | 5.6 | 44–78 | 55–88 | 40–62 | climber, carnivorous, deep | Eats one pest per night and gains +3 growth. |
+| `sopor_lily` | Sopor Lily | 5 | 52 | 32 / 3 | 5.0 | 40-72 | 50-80 | 42-62 | pale, fragrant, deep | Perfume cuts pest arrival x0.55 on its own and adjacent bays. From growth 25, each night rolls `sopor.chance` 0.35 for morning haze: the grower loses one intervention that day until they take Smelling Salts (one `reagent_salts`, from the alert, costing no intervention). |
+| `snaresnap` | Snaresnap | 5 | 48 | 30 / 4 | 5.6 | 44-78 | 55-88 | 40-62 | climber, carnivorous, deep | Eats one pest per night and gains +3 growth. From growth 60 and outside a Ward bed, one hazard per night: if cuttings are in stock it eats one on `snap.cuttingChance` 0.25; otherwise it bites a healthy apprentice on `apprenticeChance` 0.2 (they rest 2 nights and routine watering stops), else the grower on `fingerChance` 0.15 (a bandaged hand costs one intervention the next day). |
 | `whisperleaf` | Whisperleaf | 6 | 44 | 30 (Fence) | 6.0 | 36–68 | 44–74 | 44–66 | illegal, narcotic, pale | Illegal. `heatGrow` 9, `heatSale` 14, `fenceMult` 4.0. |
-| `gravid_pod` | Gravid Pod | 6 | 50 | 34 (Fence) | 6.6 | 38–70 | 46–76 | 46–68 | illegal, invasive, green | Illegal. Heat 10 / 15, Fence ×3.2. |
+| `gravid_pod` | Gravid Pod | 6 | 50 | 34 (Fence) | 6.6 | 38–70 | 46–76 | 46–68 | illegal, invasive, green | Illegal. Heat 10 / 15, Fence ×3.2. From growth 80, each night `selfSow.chance` 0.35 plants one seed in the first empty non-Ward bay, up to 2 seeds per parent and 5 living Gravid Pods in total. Self-sown seedlings start at growth 4, carry no Insight award and still add Heat if they bloom. |
 | `emberdust_poppy` | Emberdust Poppy | 6 | 48 | 36 (Fence) | 5.8 | 28–56 | 28–58 | 56–80 | illegal, ember, glow | Illegal. Counts as a `glow` neighbour; Heat 10 / 16, Fence ×4.2; draws a warm glow. |
 | `nightshade_bloom` | Nightshade Bloom | 7 | 56 | 40 (Fence) | 5.4 | 40–72 | 48–78 | 42–64 | illegal, venom, dark | Illegal. Heat 12 / 20, Fence ×4.8. |
 | `broken_orchid` | Broken Orchid | 7 | 52 | 38 (Fence) | 6.2 | 32–64 | 46–78 | 44–66 | illegal, glass, unstable | Illegal. Adds +1.2 severity/day to adjacent bays (Ward beds immune). Heat 12 / 18, Fence ×4.0. |
 
 `species.*.drift`: `warmThreshold` (warmth above which extra evaporation begins), `warmEvaporation` (moisture per degree per day), `humidityRelax` (fraction of the gap to ambient closed per day). `bloomStyle` selects the renderer. `pestSusceptibility` weights pest choice (unspecified pests count 0.6).
 
-**Not implemented from the flavour text (documented honestly):** Sopor Lily does not stun the player; Snaresnap does not actually eat cuttings or apprentices; Gravid Pod seeds do not self-sow; "cracks with humidity swings" is modelled by the Glass Orchid's narrow bands and scorch humidity weight rather than a bespoke cracking system.
+**Species mechanics now implemented, with honest abstractions:** Sopor Lily's stun is an action-costing morning haze (never fewer than `day.minInterventions` 1 intervention) cleared by Smelling Salts rather than a lost-time cutscene. A Snaresnap's "finger" is a bandaged hand that costs one intervention; it does not permanently maim the grower, and a bitten apprentice rests two nights rather than being eaten. Gravid Pod seeds self-sow into empty bays as described above. "Cracks with humidity swings" remains a flavour description of the Glass Orchid's narrow comfort bands and scorch humidity weight rather than a separate cracking subsystem.
 
 ---
 
@@ -227,6 +227,10 @@ Slots (index = beds already built): 1–2 free; 3rd costs 40 × `costMul`, 4th 8
 
 **Capture** (`pests.capture`): a timing bar sweeps 0→1→0 in `sweepSeconds` 1.7s. Live band width = `zoneBase` 0.14 + `netBonus` 0.16 if net + `tweezersBonus` 0.08 if tweezers + `lampBonus` 0.26 if a Pheromone Lamp is lit for that attempt (cap 0.72). Kill band extends `killHalfWidth` 0.2 either side of the live band; the rest misses. Live = all listed parts, first discovery sets the Codex page (+25 Insight, Workshop, once) and counts toward the Codex; killed = scraps only; miss = nothing, pest stays. Every attempt costs one intervention and removes one pest only on live/kill. A Sticky Trap item removes one pest as scraps without a bar (one intervention). A lit lamp is consumed whether or not the attempt succeeds.
 
+**Snaresnap hazards** (`species.snaresnap.snap`; checked each night after it eats one pest, for growth ≥ 60 and never in a Ward bed): with any cuttings in stock it tries `cuttingChance` 0.25 to eat one (chosen with `randInt`); otherwise it tries `apprenticeChance` 0.2 to bite a rested, unlocked apprentice (no effect before Rank 9 or while they are already resting), and if that does not happen it tries `fingerChance` 0.15 to bite the grower. A bite sets `state.snapBite = {days: 1, lost: 1}`, costing one intervention the following day; the bandage is gone after that day's night. An apprentice bite sets `apprenticeRestDays = snap.apprenticeRestDays` 2: at the top of the next two `endDay` calls the apprentice skips routine watering, a journal line records it, and the counter falls by one. Cuttings eaten are removed from `state.cuttings`, named in the journal, and are not compensated.
+
+**Gravid Pod self-sowing** (`species.gravid_pod.selfSow`): after pests and before Heat each night, every living Gravid Pod at growth ≥ 80 with fewer than `maxPerPlant` 2 self-sown children and while the glasshouse holds fewer than `maxPlants` 5 living Gravid Pods rolls `chance` 0.35. On success the first empty bay whose bed type is not `ward` receives a new `makePlant(..., 'gravid_pod', { growth: 4, vigour: 70 })` with `selfSown: true`; the parent's `selfSown` counter rises by one and the journal names the bay. If no such bay exists, or the cap is reached, nothing happens and the roll is not consumed. A Ward bed is never chosen. Self-sown plants carry no new-species Insight (the parent already discovered it), grow normally, and add Heat on blooming as any illegal plant does.
+
 **Materials** (`materials`): chitin 4, iridescent wings 7, venom sacs 9, pheromone glands 8, silk 6, phosphorescent dust 10, chitin scrap 1 (Apothecary values in `trade.apothecaryParts`).
 
 **Recipes** (`recipes`, bench at Rank 5, first make of each pays 60 Workshop Insight once):
@@ -270,7 +274,7 @@ Market Insight (`insight.market`): `20 × (price/guidePrice)²` × 1.25 for auct
 
 ### Keepers and shops (`shops.list`)
 
-Relationships (`state.shop.rel[keeper]`) rise by `relPerPurchase` 1 per purchase and `relPerTrade` 1 per trade-in; tiers `relTiers` Cool (0), Known (8), Trusted (20), Confidant (40). Keeper stock resets to template counts every show cycle (`state.shop.stock`). First purchase from any keeper pays 100 Insight (Workshop) once. **Shop power is horizontal:** tools widen what you can do (capture bands, inspection, timing) rather than multiplying yields.
+Relationships (`state.shop.rel[keeper]`) rise by `relPerPurchase` 1 per purchase and `relPerTrade` 1 per part or cutting trade-in. Tiers `relTiers`: Cool (0 regard, no discount, no stock bonus), Known (8, 5% off, +1 stock per item), Trusted (20, 10% off, +1 stock), Confidant (40, 15% off, +2 stock). Every new tier reached pays `insight.workshop.newMerchantTier` 100 Insight once; the first purchase reaches the opening Cool tier, so first dealings still pay 100, and each later tier pays another 100. `state.flags.merchantTiers[keeper]` stores the highest tier index paid (0-3; older saves with `true` migrate to 0). `shopPrice` applies the current tier's `discount` at purchase time (the purchase that earns a new tier is at the old price); `shopStockFor` adds the tier's `stockBonus` to every item when `restock` runs at the start of each show cycle. Regard is not spent by buying. **Shop power is horizontal:** tools widen what you can do (capture bands, inspection, timing) rather than multiplying yields; tier discounts and stock are conveniences, not yield multipliers.
 
 | Keeper | Rank | Wants | Stock (price, count per cycle) |
 | --- | --- | --- | --- |
@@ -322,7 +326,7 @@ Fitting costs one intervention; one of each per specimen. Any implant sets `modi
   - `inspectorAt` 25 — a warning only (journal).
   - `shakedownAt` 50 — a man waits by the boiler: pay `ceil(Heat/2)` Reknown to launder Heat to `bribeHeatTo` 12 and gain +2 Favour, or refuse. Refusing leaves Heat where it is; a later rise to the raid tier triggers the raid. If the player cannot afford it, the button is disabled.
   - `raidAt` 80 — lose every illegal plant, illegal seed and illegal cutting; a fine of `raidFineFraction` 25% of current sovereigns; `raidHeatTo` 15; banned from shows for `raidBanDays` 14 (shows cannot be entered while `day < showBanUntilDay`).
-- **Favour** +`favourPerSale` 4 per Fence sale (+2 per shakedown paid). Each Favour gain lowers Reknown by `reknownLossPerFavour` 0.5 (floored at 0): the two audiences dislike each other. There is no other use for Favour yet beyond standing and the bribe relationship; the ladder reserves Rank 4 for the underworld, so deeper Favour spending is future design space, not invented here.
+- **Favour** +`favourPerSale` 4 per Fence sale (+2 per shakedown paid). Each Favour gain lowers Reknown by `reknownLossPerFavour` 0.5 (floored at 0): the two audiences dislike each other. Favour is now spendable on the Fence view under "Favours owed to you"; rewards live in `blackMarket.favourShop` and cost Favour without changing Reknown or coins. Shipped rewards: **A quiet word** (6 Favour) lowers Heat by 15; **A black packet** (5 Favour) gives one seed of a randomly chosen illegal species (no up-front Heat; normal Heat applies when grown or sold). Spending Favour does not lower Reknown, while earning it does. Button is disabled below the cost; `spendFavour` refuses unknown rewards.
 - Fence stock: one seed each of the five illegal species per show cycle, 30–40 sovereigns.
 - **Tuning:** `blackMarket.*`, `species.*.heatGrow/heatSale/fenceMult/corruption`, `bedTypes.cellar_bed.heatFactor`, `bedTypes.decoy_bay.decoyFactor`.
 
@@ -371,7 +375,7 @@ Numbers in `insight` and `ranks`. Insight is never spent and never falls. Rank =
 | Cultivation | First bloom of a species | 150 | once per species, never decays | `bloom:<species>` (once) |
 | Cultivation | New species planted | 200 | once per species (starting orchid pre-marked) | `species:<id>` (once) |
 | Market | Sale at stall / Wardian / auction | `20 × (price ÷ guide)²` | ×1.25 for auction; decays per species; a glut lowers price and therefore XP automatically | `sale:<species>` |
-| Workshop | First dealings with a keeper | 100 | once per keeper | `merchant:<keeper>` (once) |
+| Workshop | First dealings / each new keeper tier | 100 | once per keeper per tier reached: Cool, Known, Trusted, Confidant | `merchant:<keeper>:t<index>` (once) |
 | Workshop | New bed type built for the first time | 60 | once per type | `structure:<type>` (once) |
 | Workshop | New Codex pest species caught alive | 25 | once per pest | `codex:<pest>` (once) |
 | Workshop | New recipe made for the first time | 60 | once per recipe | `recipe:<id>` (once) |
@@ -403,15 +407,19 @@ schema: 1                       save.schema; mismatches are ignored
 rngState                        mulberry32 state (continue the same random stream)
 day, weather, weatherPlan[]     clock & forecast
 actionsUsed
+sopor { active, lost, sourceBed, wakeItem, wakeUses } | null   (today's Sopor Lily haze)
+snapBite { days, lost } | null                                 (today's bandaged hand)
+apprenticeRestDays                                             nights of routine care still missed
 coins, reknown, heat, favour, heatTier, pendingShakedown, showBanUntilDay
 boiler {pressure, coal, valve}
 beds[] { id, type, plant | null }
 plant { id, species, traits{}, moisture, humidity, warmth, severity, cause, lastCause, mimicCause,
         vigour, growth, bloomed, dead, deathDay, riskDays, diagnosedEpisode, episodeActive,
-        pests[], implants[], modified, lure, wardDays, cultivar, extraTags, plantedDay }
+        pests[], implants[], modified, lure, wardDays, cultivar, extraTags, plantedDay,
+        selfSown? (Gravid Pod child count: parent only; children carry selfSown: true) }
 nextPlantId
 insight { total, byChannel{cultivation,market,workshop}, log[] }
-awards{}, learned{}, flags{once{}, merchantTiers{}, structures{}, recipes{}}
+awards{}, learned{}, flags{once{}, merchantTiers{keeper: highest tier index paid}, structures{}, recipes{}}
 seeds[], cuttings[]             [{species, traits, cultivar?, extraTags?}]
 inventory { items{} }, parts{}, tools{net, tweezers, master_lens}
 codex { pests{ id: {seen, live} } }
@@ -428,7 +436,8 @@ share { seed, code, displayName, weekly|null, challengeFrom|null, cards[], board
 
 ## 14. Testing and verification
 
-- **42 Node tests**: 31 rule tests in `tests/rules.test.mjs` and 11 async-multiplayer tests in `tests/share.test.mjs`; run `npm test`. See README for the lists.
+- **47 Node tests**: 31 rule tests in `tests/rules.test.mjs`, 11 async-multiplayer tests in `tests/share.test.mjs`, and 5 later-mechanics tests in `tests/mechanics.test.mjs`; run `npm test`. See README for the lists.
+- **Later-mechanics browser pass (local static server, via the agent browser):** forced the Sopor Lily to bloom early and ended the day; the haze alert appeared with no salts, the pips dropped to one, the "Take Smelling Salts" button was disabled; adding one salt enabled it, clicking cleared the haze without spending an action, restored two pips and let Water and Mist both be used. On the Arcade's Fence tab, 10 Favour showed both rewards enabled; "A quiet word" took Favour 10→4 and Heat 20→5 with the buttons correctly disabling at 4; setting Favour to 5 and taking "A black packet" gave a Nightshade Bloom seed and Favour 0 with Heat unchanged. On the Seedsman tab at 7 regard and Cool tier, the orchid seed showed 18 sovereigns; buying it promoted Old Pell to Known, paid 100 Workshop Insight, logged the promotion and displayed "17 sovereigns was 18" with the new tier's perks and next-tier progress. A bandaged hand plus a resting apprentice rendered both alerts and a one-pip day with the explanatory note. No page errors were recorded.
 - **Async multiplayer browser pass (via the agent browser against the local static server):** "The Post" rendered; began the Weekly Tenancy (2026-W53, code `GLH1-1VLDJH6-0GOEX19-RV`) from the confirmation modal and saw state reset to Day 1 with the weekly metadata; typed a pen name and confirmed it persisted after reload; pasted a friend's result card and saw the board order Ada (640 Insight, Day 11) above the live player row; imported a correspondence Show Card (`Ada — Aurelbloom`), saw the duplicate and tampered-checksum refusals, then entered the open Village Fête and watched the card place first of six (128.9) while the player placed third; reloaded and continued. Invitation links were tested three ways: opening one over an existing save produced the invite modal (declining kept the old tenancy), accepting started the encoded Day 1 tenancy and cleared the hash, and opening one with no save began that tenancy immediately. Manual code entry refused a typo, opened the confirmation modal for a valid code, and closing it changed nothing. A pasted `#tenancy=` link on an already-open page was also picked up on `hashchange` (fresh load). No page errors were recorded.
 - **Browser playthrough (verified during the build, via the agent browser against a local static server):** a fresh game loaded (`fair, fair, fog`), instruments read lens/hygrometer/dial text, two actions per day, capture timing bar produced a live Glass Midge (+25 Insight, phosphorescent dust, Codex page), the orchid reached bloom on Day 11, a Soot Moth and another midge arrived, and on Day 12 the Show view accepted the orchid (score 64.1, third place: 5 sovereigns, +2 Reknown). Higher-rank flows were exercised by raising Insight: building Glass/Ember Frame/Cellar/Bog/Arboreal beds via the modal, buying from every keeper, crafting five recipes, grafting Glass Orchid × Emberfern → “Solwrithe”, fitting Heart and Eye implants, selling an Emberdust Poppy to the Fence (+188 sovereigns, Heat 16, Favour 4, Reknown −2), the shakedown banner and paying 26 Reknown, a raid (confiscation, 250 fine, ban until Day 28), and a Patron commission delivery (+48 sovereigns, +8 Reknown, +80 Insight). No page errors were recorded in these runs.
 - The shipped local save in any particular browser is irrelevant to other players; saves are per-origin.
@@ -438,11 +447,11 @@ share { seed, code, displayName, weekly|null, challengeFrom|null, cards[], board
 ## 15. Honest limitations and future work
 
 - **M6 is Canvas 2D, not Three.js first-person 3D** (see §2).
-- Sopor Lily's "stuns the player", Snaresnap eating cuttings/apprentices, and Gravid Pod's self-sowing are flavour only.
+- **The rank table is reconciled with M1–M2 rather than matching the pasted ladder literally** (§12): the brass lens and other instruments are present from Rank 1, the opening house has two Glass Bays, the *steam pressure budget* and bed valves arrive at Rank 5, and the Village Fête runs from Rank 1 while the County circuit and Patron's Agent open at Rank 6. The ladder's Rank 3 "name the problem" is expressed by the Ocular Lens implant plus the superior tonics and nutrients. These choices were not reverted in the mechanics pass because doing so would break the M1 diagnosis loop or the M2 show.
+- **Species mechanics are implemented with abstractions:** the Sopor Lily's stun is an action-costing morning haze (never fewer than one intervention) cleared by Smelling Salts; a Snaresnap's "finger" is a one-day bandage and a bitten apprentice rests two nights rather than being eaten. Gravid Pods self-sow only into empty, non-Ward bays and are capped per parent and in total. "Cracks with humidity swings" remains a description of the Glass Orchid's narrow comfort bands and scorch weight, not a separate system.
 - Gale pollen only drifts between the player's adjacent bays; rivals' gardens are not simulated.
-- Favour accumulates and sways Reknown but has no separate market yet (the brief's Fence accepts illegal blooms directly; no separate Favour shop is invented).
-- Keepers have relationship meters and wants but no tiered stock unlocks beyond rank and restock limits.
-- Reknown is spent only on shakedown bribes; there are no vanity purchases beyond trinkets.
+- Favour now has two real sinks at the Fence (A quiet word cools Heat; A black packet yields an illegal seed). It is not a full parallel shop with its own stock or levelling, and Reknown can still be spent only on shakedown bribes; there are no vanity purchases beyond trinkets.
+- Keeper tiers now have mechanical meaning: each new tier pays 100 Insight once, gives a 5/10/15% discount, and adds 1/1/2 stock per item at restock. There are still no tier-exclusive stock items, no relationship decay, and no dialogue beyond the existing lines. The "new merchant tier" award is `merchant:<keeper>:t<index>` and fires when the regard threshold is actually crossed, not merely on first purchase repeatedly.
 - The online copy is static GitHub Pages; there is no cloud save, no central leaderboard and no realtime play. Async multiplayer is implemented locally through pasteable tenancy codes, result cards and Show Cards ("The Post", §16); there is no server, so comparisons rely on exchanging cards and claims are trust-based rather than cryptographically signed. Co-op, Rival Cards and a global board remain design options in `MULTIPLAYER_OPTIONS.md`.
 
 ---

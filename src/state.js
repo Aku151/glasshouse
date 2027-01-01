@@ -29,6 +29,16 @@ export function migrate(state, config) {
   // Defensive fill of fields added after a save was written.
   state.flags = state.flags || { once: {}, merchantTiers: {}, structures: {}, recipes: {} };
   state.flags.once = state.flags.once || {};
+  // Before keeper tiers were itemised, a boolean recorded only the first
+  // dealings (tier 0). Convert old saves so the next tier pays correctly.
+  state.flags.merchantTiers = state.flags.merchantTiers || {};
+  for (const [kid, v] of Object.entries(state.flags.merchantTiers)) {
+    if (v === true) state.flags.merchantTiers[kid] = 0;
+    else if (v === false || v == null) delete state.flags.merchantTiers[kid];
+  }
+  state.sopor = state.sopor || null;
+  state.snapBite = state.snapBite || null;
+  state.apprenticeRestDays = state.apprenticeRestDays || 0;
   state.inventory = state.inventory || { items: {} };
   state.inventory.items = state.inventory.items || {};
   state.parts = state.parts || {};
