@@ -24,7 +24,8 @@ python -m http.server 8010
 
 | Where | Action |
 | --- | --- |
-| Glasshouse | Click a bay in the room (or a bay chip) to inspect it. |
+| Glasshouse | Click a bay in the room (or a bay chip) to inspect it. Clicking a plant in the room opens its 3D close-up. |
+| 3D close-up | Click a living plant (or its dead husk) in the room, or **View in 3D** on the Specimen panel. Drag the model to rotate a little; click the pot to water, the leaves to mist, the brass snip for a cutting, the seed pod for seed, the bottles for cabinet items, a pest cluster to catch one, or the husk to clear it. **Back** or **Esc** zooms back out. |
 | Instruments | **Brass lens** (leaf, stem, soil surface), **Hygrometer** (soil moisture), **Tell-tale dial** (bed warmth). Readings cost nothing; none explains itself. |
 | Interventions | **Water**, **Mist**, **Stoke** — two per day, shared across the glasshouse. **End the day** resolves the night, the weather and everything you did not see. |
 | Specimen card | Plant seed or cuttings in an empty bay; take cuttings; collect seed (Rank 7+); use tonics, serums, traps and lures; catch pests with a timing bar (Space or **Strike**). |
@@ -43,6 +44,7 @@ python -m http.server 8010
 - **M4 - pests and weather.** Full weather set (Heatwave, Frost, Storm, Fog, Smog, Gale), gale pollen drift between neighbouring bays, pest arrival driven by weather and plant weakness, timing-bar capture (live capture keeps parts intact; killing yields scraps), six materials, eight recipes, five-entry Pest Codex, four tools. Species hazards are mechanical: a mature **Sopor Lily** can haze you into losing an intervention until you take Smelling Salts; a mature **Snaresnap** takes a cutting, bites the apprentice (two nights off routine watering) or leaves your hand bandaged for a day; a mature **Gravid Pod** self-sows into empty unwarded bays.
 - **M5 - the underworld.** Illegal flora from the Fence, Heat with inspector warning, shakedown and raid thresholds, Reknown bribes, Favour at odds with Reknown and spendable at the Fence on two favours (Heat-cooling quiet word, black-packet illegal seed), Cellar and Decoy beds, Broken Orchid corruption, Emberfern scorch-shedding.
 - **M6 — presentation.** A painted, animated conservatory on Canvas 2D: arched iron-and-glass wall, weather outside and inside, gas lamps, drifting dust, a working riveted boiler with live gauge and firebox, plant renderers per species, symptoms drawn from real state. The Victorian steampunk art direction is complete; the scene is 2D rather than Three.js 3D (see `DESIGN.md` §2).
+- **3D plant close-up.** Clicking a plant in the room zooms smoothly into a real-time 3D close-up of that plant and its pot, rendered by a small painter's-algorithm 3D projection on Canvas 2D (no WebGL or libraries). Every species has its own procedural model; growth stage, health, dry/wet soil and full bloom come from the existing state. Drag to rotate a little. Every plant action from the Specimen panel is done by clicking the 3D pot, leaves, pests or brass tools/bottles, and each calls the existing rule function so results are identical. Back or Esc zooms smoothly back out. Screenshot: `docs/closeup.png`; notes in `DESIGN.md` §17.
 - **The Ladder.** Insight from three channels (Cultivation, Market, Workshop), ten ranks from Fenhand to Greenwright, decaying repeat awards, Learned-species trickle, rescue and first-bloom awards, commissions, propagation, the annexe and a routine-care apprentice. Keeper relationships now have four real tiers (Cool, Known, Trusted, Confidant): each new tier pays 100 Workshop Insight once, brings a 5/10/15% discount, and adds 1/1/2 stock to every item at restock.
 - **The Post (async multiplayer).** Seeded tenancies with portable codes and invitation links, a deterministic Weekly Tenancy, checksum-protected result cards, a local side-by-side board, and correspondence Show Cards that are re-scored under the host's theme and compete as extra rivals. Zero backend; details and honest limits in `MULTIPLAYER_OPTIONS.md`.
 
@@ -73,7 +75,8 @@ src/leveling.js       Insight, ranks, award decay
 src/share.js          async multiplayer codecs: tenancy codes, weekly seed, result and Show Cards
 src/rules.js          pure simulation: a day, an action, a market, a show…
 src/render.js         Canvas 2D conservatory, boiler, plants, weather
-src/ui.js             views, instruments, modals, capture timing bar, The Post
+src/closeup3d.js      procedural 3D close-up renderer, species models and interactive hotspots
+src/ui.js             views, instruments, modals, capture timing bar, The Post, 3D close-up overlay
 tests/rules.test.mjs  rule tests
 tests/share.test.mjs  async multiplayer tests
 tests/mechanics.test.mjs  species hazards, Favour spending and keeper tiers

@@ -4,6 +4,7 @@ import * as R from './rules.js';
 import * as SH from './share.js';
 import { rankFor, nextRank, unlocked } from './leveling.js';
 import { ConservatoryRenderer } from './render.js';
+import { CloseupRenderer } from './closeup3d.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -43,10 +44,18 @@ export class UI {
   constructor(app) {
     this.app = app;
     this.renderer = null;
+    this.closeupRenderer = null;
+    this._closeupDrag = null;
+    this._closeupTimer = null;
+    this._closeupFlashTimer = null;
     this._raf = this._raf.bind(this);
     document.addEventListener('click', (e) => this._onClick(e));
     document.addEventListener('change', (e) => this._onChange(e));
     document.addEventListener('keydown', (e) => this._onKey(e));
+    window.addEventListener('pointerdown', (e) => this._onCloseupPointerDown(e));
+    window.addEventListener('pointermove', (e) => this._onCloseupPointerMove(e));
+    window.addEventListener('pointerup', (e) => this._onCloseupPointerUp(e));
+    window.addEventListener('pointercancel', (e) => this._onCloseupCancel(e));
     requestAnimationFrame(this._raf);
   }
 
@@ -62,6 +71,9 @@ export class UI {
       }
     }
     if (app.capture) this._drawCapture();
+    if (app.closeup && this.closeupRenderer && this.closeupRenderer.canvas && this.closeupRenderer.canvas.isConnected) {
+      this.closeupRenderer.draw(app.state, app.closeup.bedIndex, now, !!app.closeup.closing);
+    }
     requestAnimationFrame(this._raf);
   }
 
@@ -84,6 +96,7 @@ export class UI {
     view.dataset.view = app.view;
     document.getElementById('modal-root').innerHTML = this.renderModal();
     document.getElementById('toast-root').innerHTML = this.renderToast();
+    this._renderCloseup();
   }
 
   renderTopbar() {
@@ -173,9 +186,9 @@ export class UI {
     return `<div class="room-layout">
       <div class="room-col">
         <div class="room-frame">
-          <div class="room-canvas-wrap"><canvas id="room-canvas" width="1120" height="640" aria-label="The interior of your glasshouse. Click a bay to inspect it."></canvas></div>
+          <div class="room-canvas-wrap"><canvas id="room-canvas" width="1120" height="640" aria-label="The interior of your glasshouse. Click a plant to open its 3D close-up, or click an empty bay to inspect it."></canvas></div>
         </div>
-        <div class="room-caption"><span>Click a bay or choose one below. The brass instruments read only what they are made to read.</span><span>${esc(R.weatherNow(s, cfg).label)} outside</span></div>
+        <div class="room-caption"><span>Click a plant in the room for its 3D close-up, or choose a bay below. The brass instruments read only what they are made to read.</span><span>${esc(R.weatherNow(s, cfg).label)} outside</span></div>
         ${this.renderBayStrip()}
       </div>
       <aside class="side-panel" aria-label="Specimen, instruments and interventions">
@@ -277,6 +290,7 @@ export class UI {
     }
     // specimen actions
     inner += `<div class="specimen-actions">`;
+    inner += `<button class="btn small primary" data-action="open-closeup" title="Open the 3D close-up of this plant and its pot">View in 3D</button>`;
     if (p.dead) {
       inner += `<button class="btn small danger" data-action="clear-bed">Clear the husk</button>`;
     } else {
@@ -991,6 +1005,265 @@ export class UI {
   }
 
   // ---------- events ----------
+  // ---------- 3D close-up of one plant ----------
+  openCloseup(bedIndex, clientX, clientY) {
+    const app = this.app, s = app.state, bed = s.beds[bedIndex];
+    if (!bed || !bed.plant || app.capture) return;
+    // clean up any overlay or closing timer from a previous opening
+    clearTimeout(this._closeupTimer); clearTimeout(this._closeupFlashTimer);
+    this._closeupDrag = null; this.closeupRenderer = null;
+    app.closeup = null;
+    const oldRoot = document.getElementById('closeup-root'); if (oldRoot) oldRoot.innerHTML = '';
+    app.selectedBed = bedIndex; app.instrument = null;
+    app.commit(); // the room and specimen panel behind now show this bay
+    app.closeup = {
+      bedIndex, closing: false,
+      originX: clientX == null ? window.innerWidth / 2 : clientX,
+      originY: clientY == null ? window.innerHeight / 2 : clientY,
+      flash: null, flashToken: 0,
+    };
+    document.body.classList.add('closeup-open');
+    this._renderCloseup(true);
+  }
+
+  closeCloseup(immediate = false) {
+    const app = this.app; if (!app.closeup) return;
+    if (immediate) { this._finishCloseup(); return; }
+    if (app.closeup.closing) return;
+    app.closeup.closing = true;
+    this._closeupDrag = null;
+    const backdrop = document.querySelector('#closeup-root .closeup-backdrop');
+    if (backdrop) { backdrop.classList.remove('open'); backdrop.classList.add('closing'); }
+    if (this.closeupRenderer) this.closeupRenderer.startClosing();
+    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    clearTimeout(this._closeupTimer);
+    this._closeupTimer = setTimeout(() => this._finishCloseup(), reduced ? 50 : 440);
+  }
+
+  _finishCloseup() {
+    clearTimeout(this._closeupTimer); this._closeupTimer = null;
+    clearTimeout(this._closeupFlashTimer);
+    const app = this.app, root = document.getElementById('closeup-root');
+    this.closeupRenderer = null; this._closeupDrag = null; app.closeup = null;
+    if (root) root.innerHTML = '';
+    document.body.classList.remove('closeup-open');
+    app.commit();
+  }
+
+  _renderCloseup(forceNew = false) {
+    const app = this.app; if (!app.closeup) return;
+    const root = document.getElementById('closeup-root'); if (!root) return;
+    const s = app.state, bedIndex = app.closeup.bedIndex, bed = s.beds[bedIndex], p = bed && bed.plant;
+    if (!p) { this.closeCloseup(true); return; }
+    let backdrop = root.querySelector('.closeup-backdrop');
+    if (forceNew || !backdrop || !document.getElementById('closeup-canvas')) {
+      const dx = app.closeup.originX - window.innerWidth / 2, dy = app.closeup.originY - window.innerHeight / 2;
+      root.innerHTML = `<div class="closeup-backdrop" role="dialog" aria-modal="true" aria-label="3D close-up">
+        <div class="closeup-shell" style="--cu-x:${dx.toFixed(0)}px;--cu-y:${dy.toFixed(0)}px">
+          <header class="closeup-head">
+            <button class="btn small ghost closeup-back" data-action="closeup-close" aria-label="Back to the glasshouse">← Back</button>
+            <div class="closeup-heading"><span class="closeup-eyebrow">3D close-up</span><strong id="closeup-title"></strong><span id="closeup-sub"></span></div>
+            <div class="closeup-day" id="closeup-day"></div>
+          </header>
+          <div class="closeup-body">
+            <div class="closeup-stage" id="closeup-stage">
+              <canvas id="closeup-canvas" tabindex="0"></canvas>
+              <div class="closeup-tip" id="closeup-tip" hidden></div>
+              <div class="closeup-flash" id="closeup-flash" aria-live="polite"></div>
+              <div class="closeup-drag-note" aria-hidden="true">Drag to turn</div>
+            </div>
+            <aside class="closeup-card" id="closeup-card" aria-label="Specimen information and available actions"></aside>
+          </div>
+        </div>
+      </div>`;
+      const canvas = document.getElementById('closeup-canvas');
+      canvas.style.cursor = 'grab';
+      this.closeupRenderer = new CloseupRenderer(canvas, app.config);
+      backdrop = root.querySelector('.closeup-backdrop');
+      void backdrop.offsetWidth; // start the zoom transition from the clicked plant
+      backdrop.classList.add('open');
+      const backBtn = root.querySelector('.closeup-back');
+      if (backBtn) { try { backBtn.focus({ preventScroll: true }); } catch (err) { /* older browsers */ } }
+    } else if (!app.closeup.closing) {
+      backdrop.classList.add('open');
+    }
+    this._updateCloseupContent(p, bedIndex);
+  }
+
+  _closeupInfoHtml(p, bedIndex) {
+    const { config: cfg, state: s } = this.app;
+    const bed = s.beds[bedIndex], sp = R.speciesOf(cfg, p), bt = R.bedTypeOf(cfg, bed);
+    const stage = R.stageFor(cfg, p.growth), name = R.plantDisplay(p, cfg), cond = conditionInfo(p), rarity = p.rarity || sp.rarity;
+    const latin = p.cultivar ? `Grafted from ${p.cultivar.parents ? p.cultivar.parents.join(' x ') : 'a cutting'}` : sp.latin;
+    let html = `<div class="cu-head">
+        <div class="cu-eyebrow">${esc(R.bedName(s, bedIndex))} · ${esc(bt.name)}</div>
+        <div class="cu-name-row"><h2>${esc(name)}</h2><span class="chip ${p.dead ? 'bad' : p.severity > 0 ? 'warn' : 'good'}">${esc(p.dead ? 'Dead' : stage.name)}</span>${p.modified ? '<span class="chip dark">Implanted</span>' : ''}</div>
+        <div class="cu-latin">${esc(latin)}</div>
+      </div>`;
+    if (p.cultivar) html += `<p class="cu-cultivar"><span class="chip gold">Cultivar</span> ${esc(p.cultivar.name)} — ${esc(sp.name)} · generation ${p.cultivar.generation || 1}</p>`;
+    html += `<p class="cu-glance">${esc(R.glanceFor(cfg, p))}</p>`;
+    if (!p.dead) {
+      html += `<div class="cu-meters">
+          <div class="meter-row"><span>Growth</span><div class="meter"><div class="meter-fill gold" style="width:${pct(p.growth)}%"></div></div><span class="val">${Math.round(p.growth)}%</span></div>
+          <div class="meter-row"><span>Condition</span><div class="meter"><div class="meter-fill" style="width:${pct(p.vigour)}%"></div></div><span class="val ${cond.cls}">${esc(cond.word)}</span></div>
+        </div>`;
+      html += `<div class="traits cu-traits">
+          <span class="chip gold">Rarity ${'◆'.repeat(Math.min(7, rarity))}</span>
+          <span class="chip">Bloom form ${Math.round(p.traits.bloomSize || 0)}</span>
+          <span class="chip">Scent ${Math.round(p.traits.scent || 0)}</span>
+          <span class="chip">Variegation ${Math.round(p.traits.variegation || 0)}%</span>
+          <span class="chip">Hardiness ${Math.round(p.traits.hardiness || 0)}</span>
+          ${p.lure ? '<span class="chip gold">Show lure</span>' : ''}
+          ${p.wardDays > 0 ? `<span class="chip good">Warded ${p.wardDays}d</span>` : ''}
+        </div>`;
+      (p.implants || []).forEach((id) => { html += `<span class="chip dark cu-implant">${esc(cfg.items[id] ? cfg.items[id].name : id)}</span>`; });
+      html += `<p class="note-line cu-mechanic">${esc(sp.mechanic)}${sp.illegal ? ' <span class="bad">Illegal to grow in daylight.</span>' : ''}</p>`;
+      const pests = (p.pests || []).filter((x) => x.count > 0);
+      if (pests.length) {
+        html += `<div class="cu-pests"><div class="cu-small-title">Pests upon it</div>${pests.map((pe) => `<div class="cu-pest-row"><span>${esc(cfg.pests.list[pe.pestId].name)} ×${pe.count}</span><small>Click its cluster on the plant to catch one</small></div>`).join('')}</div>`;
+      }
+    } else {
+      html += `<p class="note-line cu-mechanic">Only the husk remains. The dead keep no remedies and will not recover.</p>`;
+    }
+    const hots = this.closeupRenderer ? this.closeupRenderer.ensure(s, bedIndex).hotspots : [];
+    html += `<div class="cu-actions-title">Here you can</div><ul class="cu-legend">${hots.map((h) => `<li class="${h.enabled ? '' : 'off'}"><span class="cu-hs-dot"></span><span class="cu-hs-text"><b>${esc(h.label)}</b><small>${esc(h.where)}${h.enabled ? '' : ` — ${esc(h.reason || 'unavailable')}`}</small></span></li>`).join('')}</ul>`;
+    html += `<p class="cu-footnote">Drag the model to turn it a little. ${p.dead ? 'Click the husk to clear it.' : `Click the pot, the leaves${hots.some((h) => h.kind === 'cutting') ? ', the brass snip' : ''}${hots.some((h) => h.kind === 'seed') ? ', the seed pod' : ''}${hots.some((h) => h.kind === 'item') ? ' and the bottles' : ''}${hots.some((h) => h.kind === 'pest') ? ' or the pests' : ''} to act.`} <b>Esc</b> or <b>Back</b> returns to the glasshouse.</p>`;
+    return html;
+  }
+
+  _updateCloseupContent(p, bedIndex) {
+    const app = this.app, cfg = app.config, s = app.state, bed = s.beds[bedIndex], name = R.plantDisplay(p, cfg), bt = R.bedTypeOf(cfg, bed);
+    const title = document.getElementById('closeup-title'); if (title) title.textContent = name;
+    const sub = document.getElementById('closeup-sub'); if (sub) sub.textContent = `${bt.name} · ${R.bedName(s, bedIndex)}`;
+    const day = document.getElementById('closeup-day'); if (day) day.textContent = `Day ${s.day} · ${R.weatherNow(s, cfg).label} · ${R.actionsLeft(s, cfg)} of ${R.dayCapacity(s, cfg)} interventions left`;
+    const card = document.getElementById('closeup-card'); if (card) card.innerHTML = this._closeupInfoHtml(p, bedIndex);
+    const canvas = document.getElementById('closeup-canvas');
+    if (canvas) canvas.setAttribute('aria-label', `3D close-up of ${name} and its pot. Drag to rotate. ${p.dead ? 'Click the husk to clear it.' : 'Click the pot to water, the leaves to mist, and the brass tools or bottles to act.'} Back or Escape returns to the glasshouse.`);
+    this._paintCloseupFlash();
+  }
+
+  _paintCloseupFlash() {
+    const el = document.getElementById('closeup-flash'); if (!el) return;
+    const f = this.app.closeup && this.app.closeup.flash;
+    if (f && f.until > performance.now()) { el.textContent = f.text; el.className = `closeup-flash show ${f.kind || ''}`; }
+    else { el.textContent = ''; el.className = 'closeup-flash'; }
+  }
+
+  _closeupFlash(text, kind = '') {
+    const app = this.app; if (!app.closeup) return;
+    const token = ++app.closeup.flashToken;
+    app.closeup.flash = { text, kind, until: performance.now() + 2700, token };
+    this._paintCloseupFlash();
+    clearTimeout(this._closeupFlashTimer);
+    this._closeupFlashTimer = setTimeout(() => {
+      if (this.app.closeup && this.app.closeup.flash && this.app.closeup.flash.token === token) { this.app.closeup.flash = null; this._paintCloseupFlash(); }
+    }, 2700);
+  }
+
+  _hideCloseupTip() { const tip = document.getElementById('closeup-tip'); if (tip) tip.hidden = true; }
+
+  _closeupHover(e) {
+    const app = this.app, r = this.closeupRenderer; if (!app.closeup || app.closeup.closing || !r) return;
+    const hs = r.pick(e.clientX, e.clientY);
+    r.hoverId = hs ? hs.id : null;
+    if (e.target && e.target.id === 'closeup-canvas') e.target.style.cursor = hs ? (hs.enabled ? 'pointer' : 'not-allowed') : 'grab';
+    const tip = document.getElementById('closeup-tip'); if (!tip) return;
+    if (!hs) { tip.hidden = true; return; }
+    tip.hidden = false; tip.className = `closeup-tip${hs.enabled ? '' : ' off'}`;
+    tip.innerHTML = `<span class="tip-where">${esc(hs.where)}</span><b>${esc(hs.label)}</b>${hs.enabled ? '' : `<small>${esc(hs.reason || 'Not available now')}</small>`}`;
+    const anchor = r.projectedHotspots.find((h) => h.id === hs.id), stage = document.getElementById('closeup-stage');
+    if (anchor && stage) {
+      const sr = stage.getBoundingClientRect(), tw = tip.offsetWidth || 210, th = tip.offsetHeight || 58;
+      let left = anchor.x + 16, top = anchor.y - 18;
+      if (left + tw > sr.width - 8) left = anchor.x - tw - 16;
+      if (left < 8) left = 8; if (top < 8) top = 8; if (top + th > sr.height - 8) top = sr.height - th - 8;
+      tip.style.left = `${left}px`; tip.style.top = `${top}px`;
+    }
+  }
+
+  _onCloseupPointerDown(e) {
+    const app = this.app, r = this.closeupRenderer;
+    if (!app.closeup || app.closeup.closing || !r || !e.target || e.target.id !== 'closeup-canvas' || (e.button != null && e.button !== 0)) return;
+    this._closeupDrag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, yaw0: r.targetYaw, pitch0: r.targetPitch, moved: false };
+    r.hoverId = null; this._hideCloseupTip();
+    try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+    e.target.style.cursor = 'grabbing';
+    if (e.target.focus) { try { e.target.focus({ preventScroll: true }); } catch (err) { /* ignore */ } }
+    e.preventDefault();
+  }
+
+  _onCloseupPointerMove(e) {
+    const app = this.app; if (!app.closeup || app.closeup.closing) return;
+    const r = this.closeupRenderer; if (!r) return;
+    const drag = this._closeupDrag;
+    if (drag && drag.pointerId === e.pointerId) {
+      const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) > 4) drag.moved = true;
+      if (drag.moved) {
+        r.targetYaw = Math.max(-0.82, Math.min(0.82, drag.yaw0 + dx * 0.0062));
+        r.targetPitch = Math.max(-0.02, Math.min(0.28, drag.pitch0 + dy * 0.003));
+        this._hideCloseupTip();
+      }
+      return;
+    }
+    if (e.target && e.target.id === 'closeup-canvas') this._closeupHover(e);
+    else if (r.hoverId) { r.hoverId = null; this._hideCloseupTip(); }
+  }
+
+  _onCloseupPointerUp(e) {
+    const app = this.app, r = this.closeupRenderer; if (!app.closeup || !r) return;
+    const drag = this._closeupDrag; if (!drag || drag.pointerId !== e.pointerId) return;
+    this._closeupDrag = null;
+    const canvas = document.getElementById('closeup-canvas');
+    if (canvas) { canvas.style.cursor = 'grab'; try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
+    if (!drag.moved && !app.closeup.closing) {
+      const hs = r.pick(e.clientX, e.clientY);
+      if (hs) this._activateHotspot(hs); else this._closeupHover(e);
+    }
+  }
+
+  _onCloseupCancel(e) {
+    const drag = this._closeupDrag; if (drag && drag.pointerId === e.pointerId) { this._closeupDrag = null; const c = document.getElementById('closeup-canvas'); if (c) c.style.cursor = 'grab'; }
+  }
+
+  _activateHotspot(hs) {
+    const app = this.app, cfg = app.config, s = app.state; if (!app.closeup || app.closeup.closing) return;
+    const i = app.closeup.bedIndex, p = s.beds[i] && s.beds[i].plant; if (!p) return;
+    if (!hs.enabled) { this._closeupFlash(hs.reason || 'That cannot be done just now.', 'warn'); return; }
+    const finish = (res, okText, fxType, anchor, color) => {
+      if (!res || !res.ok) { this._closeupFlash(res && res.message ? res.message : 'That cannot be done.', 'warn'); return; }
+      if (this.closeupRenderer && fxType) this.closeupRenderer.triggerFx(fxType, anchor, color);
+      this._closeupFlash(okText || res.message || 'Done.', 'ok');
+      app.commit();
+    };
+    switch (hs.kind) {
+      case 'water': finish(R.applyAction(s, cfg, 'water', i), 'Watered to the root.', 'water', [0, 1.0, 0.1], [142, 206, 232]); break;
+      case 'mist': finish(R.applyAction(s, cfg, 'mist', i), 'A cool mist settles on the leaves.', 'mist', hs.anchor, [196, 232, 228]); break;
+      case 'cutting': finish(R.takeCutting(s, cfg, i), 'Cutting taken.', 'cut', hs.anchor, [244, 204, 128]); break;
+      case 'seed': finish(R.takeSeed(s, cfg, i), 'Seed collected.', 'burst', hs.anchor, [244, 218, 142]); break;
+      case 'item': {
+        const def = cfg.items[hs.itemId]; const res = R.useItem(s, cfg, i, hs.itemId);
+        finish(res, res && res.ok ? `${def ? def.name : 'Item'} used.` : '', 'burst', hs.anchor, [238, 198, 132]); break;
+      }
+      case 'pest': {
+        if (R.actionsLeft(s, cfg) <= 0) { this._closeupFlash("The day's strength is spent. End the day and take your rest.", 'warn'); break; }
+        const pe = (p.pests || []).find((x) => x.pestId === hs.pestId && x.count > 0);
+        if (!pe) { this._closeupFlash('The pest is gone.', 'warn'); break; }
+        app.capture = { bedIndex: i, pestId: hs.pestId, lamp: false, startedAt: performance.now(), result: null, pos: 0 };
+        app.commit();
+        const btn = document.getElementById('capture-strike'); if (btn) btn.focus();
+        break;
+      }
+      case 'clear': {
+        const res = R.clearBed(s, cfg, i);
+        if (!res.ok) { this._closeupFlash(res.message, 'warn'); break; }
+        app.commit();
+        break;
+      }
+      default: break;
+    }
+  }
+
   _toast(text) {
     const root = document.getElementById('toast-root');
     const old = root.querySelector('.toast.flash');
@@ -1030,6 +1303,18 @@ export class UI {
   }
 
   _onClick(e) {
+    // Clicking a plant in the painted room selects that bay and opens its 3D close-up.
+    if (e.target && e.target.id === 'room-canvas' && !this.app.closeup) {
+      const r = this.renderer;
+      if (!r || r.canvas !== e.target || typeof r.bedAt !== 'function') return;
+      const idx = r.bedAt(e.clientX, e.clientY);
+      if (idx >= 0) {
+        const p = this.app.state.beds[idx] && this.app.state.beds[idx].plant;
+        if (p) this.openCloseup(idx, e.clientX, e.clientY);
+        else { this.app.selectedBed = idx; this.app.commit(); }
+      }
+      return;
+    }
     const target = e.target.closest('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
@@ -1060,6 +1345,12 @@ export class UI {
       case 'plant': { const res = R.plantFromStock(s, cfg, app.selectedBed, target.dataset.kind, Number(target.dataset.index)); if (res.ok) doCommit(); else this._toast(res.message); break; }
       case 'ask-build': app.modal = { type: 'build' }; doCommit(); break;
       case 'build-bed': { const res = R.buyBed(s, cfg, target.dataset.type); if (res.ok) { app.modal = null; doCommit(); } else this._toast(res.message); break; }
+      case 'open-closeup': {
+        const idx = app.selectedBed, p = s.beds[idx] && s.beds[idx].plant;
+        if (!p) { this._toast('There is nothing in this bay to inspect.'); break; }
+        this.openCloseup(idx, e.clientX, e.clientY); break;
+      }
+      case 'closeup-close': this.closeCloseup(); break;
       case 'modal-close': app.modal = null; if (app.clearInvite) app.clearInvite(); doCommit(); break;
       case 'modal-backdrop': if (e.target === target) { app.modal = null; if (app.clearInvite) app.clearInvite(); doCommit(); } break;
       case 'ask-wipe': app.modal = { type: 'wipe' }; doCommit(); break;
@@ -1195,6 +1486,7 @@ export class UI {
     if (app.capture && !app.capture.result && (e.code === 'Space' || e.key === ' ')) { e.preventDefault(); this.strike(); return; }
     if (e.key === 'Escape') {
       if (app.capture) { app.capture = null; app.commit(); }
+      else if (app.closeup) { e.preventDefault(); if (!app.closeup.closing) this.closeCloseup(); }
       else if (app.modal) { app.modal = null; if (app.clearInvite) app.clearInvite(); app.commit(); }
     }
   }
