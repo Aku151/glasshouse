@@ -1,5 +1,7 @@
 // Persistence: one localStorage slot. All failures are swallowed and reported as "no save".
 
+import { tenancyCode, cleanText } from './share.js';
+
 export function readSave(key) {
   try {
     const raw = globalThis.localStorage && globalThis.localStorage.getItem(key);
@@ -42,6 +44,19 @@ export function migrate(state, config) {
   state.journal = state.journal || [];
   state.awards = state.awards || {};
   state.learned = state.learned || {};
+  // Saves written before async multiplayer existed get a portable tenancy code
+  // seeded from the point in their random stream they were saved at. New games
+  // carry their true starting seed in state.share.seed.
+  state.share = state.share || {};
+  if (typeof state.share.seed !== 'number') state.share.seed = state.rngState >>> 0;
+  // Recomputed each load so a config update gives the save a code valid under
+  // the rules it is now being played with, while keeping the same seed.
+  state.share.code = tenancyCode(config, state.share.seed);
+  state.share.displayName = cleanText(state.share.displayName, 24);
+  state.share.weekly = state.share.weekly || null;
+  state.share.challengeFrom = state.share.challengeFrom || null;
+  state.share.cards = Array.isArray(state.share.cards) ? state.share.cards : [];
+  state.share.board = Array.isArray(state.share.board) ? state.share.board : [];
   for (const bed of state.beds) {
     if (bed.plant) {
       bed.plant.pests = bed.plant.pests || [];

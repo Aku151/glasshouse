@@ -418,7 +418,8 @@ codex { pests{ id: {seen, live} } }
 shop { rel{}, stock{}, restockDay }
 show { nextDay, index, themeIndex, lastResult, rivalWins{} }
 patron { commission, index, offeredDay, deadlineDay } | null
-glut{}, journal[], stats{}, pendingRankUp
+glut{}, journal[], stats{..., bestPlacement}, pendingRankUp
+share { seed, code, displayName, weekly|null, challengeFrom|null, cards[], board[] }
 ```
 
 `state.js#migrate` fills missing fields defensively and returns null on schema mismatch or malformed data. Two windows open on the same save would overwrite each other (last write wins); there is no cross-tab locking.
@@ -427,7 +428,8 @@ glut{}, journal[], stats{}, pendingRankUp
 
 ## 14. Testing and verification
 
-- **31 Node tests** (`tests/rules.test.mjs`, run `npm test` or `node --test tests/rules.test.mjs`): see README for the list.
+- **42 Node tests**: 31 rule tests in `tests/rules.test.mjs` and 11 async-multiplayer tests in `tests/share.test.mjs`; run `npm test`. See README for the lists.
+- **Async multiplayer browser pass (via the agent browser against the local static server):** "The Post" rendered; began the Weekly Tenancy (2026-W53, code `GLH1-1VLDJH6-0GOEX19-RV`) from the confirmation modal and saw state reset to Day 1 with the weekly metadata; typed a pen name and confirmed it persisted after reload; pasted a friend's result card and saw the board order Ada (640 Insight, Day 11) above the live player row; imported a correspondence Show Card (`Ada — Aurelbloom`), saw the duplicate and tampered-checksum refusals, then entered the open Village Fête and watched the card place first of six (128.9) while the player placed third; reloaded and continued. Invitation links were tested three ways: opening one over an existing save produced the invite modal (declining kept the old tenancy), accepting started the encoded Day 1 tenancy and cleared the hash, and opening one with no save began that tenancy immediately. Manual code entry refused a typo, opened the confirmation modal for a valid code, and closing it changed nothing. A pasted `#tenancy=` link on an already-open page was also picked up on `hashchange` (fresh load). No page errors were recorded.
 - **Browser playthrough (verified during the build, via the agent browser against a local static server):** a fresh game loaded (`fair, fair, fog`), instruments read lens/hygrometer/dial text, two actions per day, capture timing bar produced a live Glass Midge (+25 Insight, phosphorescent dust, Codex page), the orchid reached bloom on Day 11, a Soot Moth and another midge arrived, and on Day 12 the Show view accepted the orchid (score 64.1, third place: 5 sovereigns, +2 Reknown). Higher-rank flows were exercised by raising Insight: building Glass/Ember Frame/Cellar/Bog/Arboreal beds via the modal, buying from every keeper, crafting five recipes, grafting Glass Orchid × Emberfern → “Solwrithe”, fitting Heart and Eye implants, selling an Emberdust Poppy to the Fence (+188 sovereigns, Heat 16, Favour 4, Reknown −2), the shakedown banner and paying 26 Reknown, a raid (confiscation, 250 fine, ban until Day 28), and a Patron commission delivery (+48 sovereigns, +8 Reknown, +80 Insight). No page errors were recorded in these runs.
 - The shipped local save in any particular browser is irrelevant to other players; saves are per-origin.
 
@@ -441,4 +443,42 @@ glut{}, journal[], stats{}, pendingRankUp
 - Favour accumulates and sways Reknown but has no separate market yet (the brief's Fence accepts illegal blooms directly; no separate Favour shop is invented).
 - Keepers have relationship meters and wants but no tiered stock unlocks beyond rank and restock limits.
 - Reknown is spent only on shakedown bribes; there are no vanity purchases beyond trinkets.
-- The online copy is static GitHub Pages; there is no cloud save, no leaderboard and no multiplayer in the shipped game. Options for asynchronous multiplayer are explored separately in `MULTIPLAYER_OPTIONS.md`.
+- The online copy is static GitHub Pages; there is no cloud save, no central leaderboard and no realtime play. Async multiplayer is implemented locally through pasteable tenancy codes, result cards and Show Cards ("The Post", §16); there is no server, so comparisons rely on exchanging cards and claims are trust-based rather than cryptographically signed. Co-op, Rival Cards and a global board remain design options in `MULTIPLAYER_OPTIONS.md`.
+
+---
+
+## 16. The Post — async multiplayer
+
+Desktop/mobile tab added to the main navigation. Everything is client-side and pure-codec driven (`src/share.js`); `config.json → share` holds `weeklySalt`, `maxCards` (8), `maxBoard` (32) and `maxCodeLength` (5000).
+
+### Tenancy code
+
+`GLH1-<fp7>-<seed7>-<check2>` in base36 uppercase. `fp` is the first 7 base36 digits of a 32-bit FNV-1a hash of the canonical (key-sorted) `config.json`; `seed` is the unsigned 32-bit starting seed; `check` is the low 2 base36 digits of FNV-1a(`tenancy:fp:seed`). Parsing is case-insensitive, ignores surrounding whitespace, and finds the code inside a full invitation link. A wrong checksum says "typo"; a valid code with a different rules fingerprint is refused as grown under different rules. On migration `state.share.code` is recomputed from `state.share.seed` and the current config, so a save keeps its seed across a config update. New games call `newGame(config, { seed, weekly, challengeFrom })`; the seed is recorded before any random draw, and `rngState` still drives all randomness deterministically.
+
+Invitation links are `<origin><path>#tenancy=<code>`. Opening one with no save starts the tenancy at once. With an existing save the boot (or `hashchange`) opens a confirmation modal; declining clears the hash and changes nothing; accepting calls `app.newGame({ seed, weekly, challengeFrom })`, which replaces the save and clears the hash. Manual entry on The Post does the same after a modal confirmation.
+
+### Weekly Tenancy
+
+`weeklyInfo(config, date)` computes the ISO-8601 week in UTC (Monday–Sunday) and `seed = fnv1a(weeklySalt + ":" + weekId)`. Example: 1 January 2027 falls in 2026-W53 (Mon 28 Dec 2026 – Sun 3 Jan 2027); the next Monday is 2027-W01. The Post always shows the current week; starting it uses the same tenancy path as any code, tagged `share.weekly = {id, monday, sunday}`. The code resets by clock; no file is regenerated and there is no hand-curated bulletin.
+
+### Result card and comparison board
+
+Payload `{v:1,k:"r",c:code,w:who,d:day,i:insight,r:reknown,s:showsEntered,b:bestPlacement}` → JSON → base64url → `GLH1R.` + body + `.` + 7-char FNV-1a checksum of `prefix:body`. Decoding ignores whitespace, checks the checksum, parses the embedded tenancy code against the current rules, and clamps numbers. Board entries sort by Insight descending, then Day ascending (reached it sooner), then Reknown descending. Rows show the locally computed rank name. The player's row is generated live; imported rows are stored in `share.board`, upserted by case-insensitive pen name, capped at `maxBoard`. A card from another tenancy or signed with the player's own pen name is refused. `bestPlacement` is the best (lowest) placement across non-scandal shows, updated in `enterShow`.
+
+Pen names: every new grower is given a random friendly pen name once on first render (`Brass Foxglove 42` style) so players on one tenancy do not all sign identically; it is stored in `share.displayName`, carried over when a new tenancy begins, and editable on The Post. If cleared, cards fall back to `Grower <seed tail>`. Nothing personal is required.
+
+### Show Cards
+
+Payload `{v:1,k:"c",f:fingerprint,sp,n,cv,t:{…species traits},r,l,x:[extra tags],from,note}`; the envelope is `GLH1C.` + base64url JSON + `.` + 7-char checksum. Built only from a living plant at the `bloom` stage (`growth ≥ 100`). On both build and decode: species must exist; numeric traits are clamped 0–100 and strings 20 chars; rarity is clamped 1–5; extra tags are lowercased, restricted to `[a-z0-9_-]{1,16}`, deduplicated, max 8; `from` ≤ 24 chars, `note` ≤ 80. The card deliberately omits the sender's score, vigour, coins or inventory. `scoreShowCard(config, card, theme)` constructs a perfect-condition plant from the claimed traits and the current theme and calls the ordinary `scorePlant`; condition is therefore always full (100 vigour, 0 severity) and rank is buyer's rules. In `enterShow`, each rack card is appended to the standings as `{id: "card:<checksum>", name: "<from> — <plant>", species, score, correspondence: true}`; built-in rival generation, rival-win arcs, scandal and entry fees are untouched, and `lastResult.cardsEntered` records how many cards competed. A card can change placement and purse by beating the player, as any rival can. Rack capped at `maxCards` (8), de-duplicated by checksum; rack and board belong to the current tenancy and are cleared when a new tenancy begins. Show view lists rack cards with their current-theme scores and links to The Post.
+
+### Tuning summary
+
+| What | Where | Shipped value |
+| --- | --- | --- |
+| Weekly seed salt | `share.weeklySalt` | `glasshouse-weekly-v1` |
+| Max rack cards | `share.maxCards` | 8 |
+| Max board cards | `share.maxBoard` | 32 |
+| Max pasted card length | `share.maxCodeLength` | 5000 |
+| Pen-name adjectives/nouns | `src/share.js` `PEN_ADJECTIVES`, `PEN_NOUNS` | 14 each |
+
+The UI always offers The Post; there is no remote feature to gate.

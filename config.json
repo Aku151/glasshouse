@@ -581,5 +581,11 @@
   "ui": {
     "romans": ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"],
     "romanRoom": "The Glasshouse"
+  },
+  "share": {
+    "weeklySalt": "glasshouse-weekly-v1",
+    "maxCards": 8,
+    "maxBoard": 32,
+    "maxCodeLength": 5000
   }
 }

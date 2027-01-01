@@ -6,6 +6,8 @@ A Victorian steampunk conservatory management game: glass, steam and quiet ruin,
 
 Plain HTML, CSS and vanilla JavaScript modules. No build step, no accounts, no backend, no network calls; progress saves to this browser's `localStorage`. All tunable numbers and content live in `config.json`.
 
+**Async multiplayer is built in — open "The Post".** Share a tenancy code or invitation link so a friend begins the exact same glasshouse; swap compact result cards to compare Insight on a local board; and paint a **Show Card** from a specimen in full bloom so it competes as an extra rival in a friend's next show. There is also a fresh shared Weekly Tenancy every Monday. Nothing is uploaded: cards travel by any chat you paste them into. See `MULTIPLAYER_OPTIONS.md`.
+
 ## Run locally
 
 The game loads `config.json` and ES modules, which browsers will not do from a `file://` double-click. Serve the folder with any static server:
@@ -27,7 +29,8 @@ python -m http.server 8010
 | Interventions | **Water**, **Mist**, **Stoke** — two per day, shared across the glasshouse. **End the day** resolves the night, the weather and everything you did not see. |
 | Specimen card | Plant seed or cuttings in an empty bay; take cuttings; collect seed (Rank 7+); use tonics, serums, traps and lures; catch pests with a timing bar (Space or **Strike**). |
 | Arcade | Market stall, Apothecary, Seedsman, Blacksmith, Graftworks, the Patron's Agent and — from Rank 4 — the Fence. |
-| The Show | Opens every 14 days. Enter one specimen in full bloom. |
+| The Show | Opens every 14 days. Enter one specimen in full bloom. Imported Show Cards appear as extra rivals. |
+| The Post | Async multiplayer: your tenancy code and invitation link, join a friend's code, the Weekly Tenancy, result cards and the comparison board, Show Card painting/importing and the correspondence rack. |
 | Bench | Pest Codex, parts, crafting (Rank 5+), grafting (Rank 4+), implants. |
 | The Ladder | Insight, the ten ranks, what each rank opens and where your Insight came from. |
 | Begin anew | On the glasshouse panel (asks once). Also clears the save. |
@@ -41,15 +44,19 @@ python -m http.server 8010
 - **M5 — the underworld.** Illegal flora from the Fence, Heat with inspector warning, shakedown and raid thresholds, Reknown bribes, Favour at odds with Reknown, Cellar and Decoy beds, Broken Orchid corruption, Emberfern scorch-shedding.
 - **M6 — presentation.** A painted, animated conservatory on Canvas 2D: arched iron-and-glass wall, weather outside and inside, gas lamps, drifting dust, a working riveted boiler with live gauge and firebox, plant renderers per species, symptoms drawn from real state. The Victorian steampunk art direction is complete; the scene is 2D rather than Three.js 3D (see `DESIGN.md` §2).
 - **The Ladder.** Insight from three channels (Cultivation, Market, Workshop), ten ranks from Fenhand to Greenwright, decaying repeat awards, Learned-species trickle, rescue and first-bloom awards, commissions, propagation, the annexe and a routine-care apprentice.
+- **The Post (async multiplayer).** Seeded tenancies with portable codes and invitation links, a deterministic Weekly Tenancy, checksum-protected result cards, a local side-by-side board, and correspondence Show Cards that are re-scored under the host's theme and compete as extra rivals. Zero backend; details and honest limits in `MULTIPLAYER_OPTIONS.md`.
 
 ## Tests
 
 ```powershell
 npm test
-# or: node --test tests/rules.test.mjs
+# or: node --test tests/rules.test.mjs tests/share.test.mjs
 ```
 
-31 rule tests under Node (no dependencies): ambiguity of symptoms, lens reveal rules, recovery by correct treatment and worsening by wrong treatment for each cause, permanent death, action limits, boiler and coal, weather onset and forecast, heatwave pressure, XP decay and rank thresholds, market and glut, illegal sales, shop gating and stock, beds by rank, grafting, implants, pest capture and crafting, propagation, shows and scandals, black market thresholds and hiding, Fence gating, pressure budget, patron commissions, gale drift and Ward sealing, save round-trip, and an end-to-end rescue of the starting orchid.
+42 Node tests under Node (no dependencies).
+
+- **31 rule tests** in `tests/rules.test.mjs`: ambiguity of symptoms, lens reveal rules, recovery by correct treatment and worsening by wrong treatment for each cause, permanent death, action limits, boiler and coal, weather onset and forecast, heatwave pressure, XP decay and rank thresholds, market and glut, illegal sales, shop gating and stock, beds by rank, grafting, implants, pest capture and crafting, propagation, shows and scandals, black market thresholds and hiding, Fence gating, pressure budget, patron commissions, gale drift and Ward sealing, save round-trip, and an end-to-end rescue of the starting orchid.
+- **11 async multiplayer tests** in `tests/share.test.mjs`: tenancy-code round-trip, typo and rules-mismatch refusal, weekly seed boundaries, seeded determinism, same-actions replay, result-card round-trip and tamper refusal, board ordering, Show Card round-trip and local scoring, claim clamping, cards as extra rivals without touching rival arcs, and old-save migration.
 
 ## Project layout
 
@@ -60,19 +67,21 @@ config.json           every tunable number and all content
 src/main.js           boot, save wiring, tenancy restart
 src/config.js         loads and validates config.json
 src/rng.js            seeded, save-friendly random numbers
-src/state.js          localStorage read/write/migrate
+src/state.js          localStorage read/write/migrate (gives old saves a tenancy code)
 src/leveling.js       Insight, ranks, award decay
+src/share.js          async multiplayer codecs: tenancy codes, weekly seed, result and Show Cards
 src/rules.js          pure simulation: a day, an action, a market, a show…
 src/render.js         Canvas 2D conservatory, boiler, plants, weather
-src/ui.js             views, instruments, modals, capture timing bar
-tests/rules.test.mjs  Node test-runner suite
+src/ui.js             views, instruments, modals, capture timing bar, The Post
+tests/rules.test.mjs  rule tests
+tests/share.test.mjs  async multiplayer tests
 DESIGN.md             decisions, balance tables, where to change each number
-MULTIPLAYER_OPTIONS.md  async multiplayer options explored (not implemented)
+MULTIPLAYER_OPTIONS.md  async multiplayer: what shipped, what was left out and why
 ```
 
 ## Saving
 
-One `localStorage` slot (`glasshouse.save.v1`), written after every action and every day. Reloading continues the same tenancy. There is no cloud save; clearing browser data or another device starts a new glasshouse.
+One `localStorage` slot (`glasshouse.save.v1`), written after every action and every day. Reloading continues the same tenancy. The save also holds your tenancy seed/code, pen name, correspondence Show Cards and comparison board. There is no cloud save; clearing browser data or another device starts a new glasshouse (join a tenancy by code to play the same seed elsewhere).
 
 ## Configuration
 

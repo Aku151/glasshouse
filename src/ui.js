@@ -1,6 +1,7 @@
 // DOM, views, instruments, modals and the little capture game. All rules live in rules.js.
 
 import * as R from './rules.js';
+import * as SH from './share.js';
 import { rankFor, nextRank, unlocked } from './leveling.js';
 import { ConservatoryRenderer } from './render.js';
 
@@ -69,6 +70,11 @@ export class UI {
     const app = this.app, cfg = app.config, s = app.state;
     if (!s) return;
     if (app.selectedBed == null || app.selectedBed < 0 || app.selectedBed >= s.beds.length) app.selectedBed = 0;
+    if (s.share && !s.share.displayName) {
+      // Every new grower gets a pen name of their own so result cards can be told apart.
+      s.share.displayName = SH.randomGrowerName();
+      if (app.silentSave) app.silentSave();
+    }
     if (unlocked(s, cfg, 'patron') && !s.patron) { R.ensurePatron(s, cfg); if (app.silentSave) app.silentSave(); }
     document.getElementById('topbar').innerHTML = this.renderTopbar();
     document.getElementById('nav').innerHTML = this.renderNav();
@@ -116,6 +122,7 @@ export class UI {
       ['glasshouse', 'Glasshouse', ''],
       ['arcade', 'Arcade', s.pendingShakedown ? '<span class="nav-badge">!</span>' : ''],
       ['show', 'The Show', showOpen ? '<span class="nav-badge gold">Open</span>' : (s.day === s.show.nextDay && s.showBanUntilDay > s.day ? '<span class="nav-badge">Barred</span>' : '')],
+      ['post', 'The Post', (s.share && s.share.cards && s.share.cards.length) ? `<span class="nav-badge gold">${s.share.cards.length}</span>` : ''],
       ['bench', 'Bench', ''],
       ['ladder', 'The Ladder', ''],
     ];
@@ -140,6 +147,7 @@ export class UI {
     switch (this.app.view) {
       case 'arcade': return this.renderArcade();
       case 'show': return this.renderShow();
+      case 'post': return this.renderPost();
       case 'bench': return this.renderBench();
       case 'ladder': return this.renderLadder();
       default: return this.renderGlasshouse();
@@ -343,6 +351,32 @@ export class UI {
     const m = app.modal;
     if (!m) return '';
     if (m.type === 'build') return this.renderBuildModal();
+    if (m.type === 'tenancy-confirm') {
+      const what = m.weekly ? `the Weekly Tenancy for ${esc(m.weekly.id)}` : 'another grower’s tenancy';
+      return `<div class="modal-backdrop" data-action="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="Begin a new tenancy">
+        <h3 class="modal-title">Take up ${what}?</h3>
+        <div class="modal-body"><p>You will begin that glasshouse from Day 1: the same seed, the same hidden start and the same weather as everyone else on its code. Your present tenancy (Day ${this.app.state.day}) is abandoned, with every plant, sovereign and rank of Insight in it.</p>
+        <p><code class="share-code">${esc(m.code)}</code></p></div>
+        <div class="modal-actions"><button class="btn ghost" data-action="modal-close">Keep my glasshouse</button><button class="btn primary" data-action="accept-tenancy">Begin the new tenancy</button></div>
+      </div></div>`;
+    }
+    if (m.type === 'invite') {
+      const inv = m.invite;
+      return `<div class="modal-backdrop" data-action="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="Tenancy invitation">
+        <h3 class="modal-title">An invitation to a tenancy</h3>
+        <div class="modal-body"><p>Someone has sent you the code below. Accept it and you begin the very same glasshouse as they did: the same hidden start, the same weather and the same rivals, from Day 1.</p>
+        <p>Your present tenancy (Day ${this.app.state.day}) would be abandoned.</p>
+        <p><code class="share-code">${esc(inv.code)}</code></p></div>
+        <div class="modal-actions"><button class="btn ghost" data-action="modal-close">Decline</button><button class="btn primary" data-action="accept-invite">Accept the tenancy</button></div>
+      </div></div>`;
+    }
+    if (m.type === 'invite-error') {
+      return `<div class="modal-backdrop" data-action="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="Invitation could not be read">
+        <h3 class="modal-title">That invitation will not open</h3>
+        <div class="modal-body"><p>${esc(m.message)}</p><p>Your present glasshouse has not been touched.</p></div>
+        <div class="modal-actions"><button class="btn primary" data-action="modal-close">Close</button></div>
+      </div></div>`;
+    }
     if (m.type === 'wipe') {
       return `<div class="modal-backdrop" data-action="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" aria-label="Begin anew">
         <h3 class="modal-title">Begin anew?</h3>
@@ -637,10 +671,11 @@ export class UI {
     const open = s.day === s.show.nextDay;
     const banned = s.showBanUntilDay > s.day;
     const inDays = s.show.nextDay - s.day;
+    const rack = (s.share && s.share.cards) || [];
     let banner = '';
     if (banned) banner = `<div class="banner warn">You are barred from the shows until Day ${s.showBanUntilDay}.</div>`;
-    else if (open) banner = `<div class="banner gold"><b>The ${esc(circuit.name)} is open today.</b> Enter one specimen in full bloom. The committee closes the book at nightfall.</div>`;
-    else banner = `<div class="banner">The next show opens on <b>Day ${s.show.nextDay}</b> — in ${inDays} day${inDays === 1 ? '' : 's'}. Use the time to bring a specimen to bloom and to clothe it in the theme.</div>`;
+    else if (open) banner = `<div class="banner gold"><b>The ${esc(circuit.name)} is open today.</b> Enter one specimen in full bloom.${rack.length ? ` ${rack.length} correspondence card${rack.length === 1 ? ' is' : 's are'} on the rack and will compete as an extra rival${rack.length === 1 ? '' : 's'}.` : ''} The committee closes the book at nightfall.</div>`;
+    else banner = `<div class="banner">The next show opens on <b>Day ${s.show.nextDay}</b> — in ${inDays} day${inDays === 1 ? '' : 's'}. Use the time to bring a specimen to bloom and to clothe it in the theme.${rack.length ? ` ${rack.length} correspondence card${rack.length === 1 ? '' : 's'} on your rack will join the field as extra rival${rack.length === 1 ? '' : 's'}.` : ''}</div>`;
     const themeReq = theme.tags ? `Tags: ${theme.tags.join(', ')}` : `Trait: ${theme.trait} ≥ ${theme.threshold}`;
     // entries
     let entries = '';
@@ -677,6 +712,11 @@ export class UI {
       const wins = (s.show.rivalWins && s.show.rivalWins[r.id]) || 0;
       return `<div class="trade-row"><span class="tr-name">${esc(r.name)} <span class="chip">${'★'.repeat(Math.min(3, wins))}${'☆'.repeat(Math.max(0, 3 - Math.min(3, wins)))}</span><span class="muted small">${esc(r.line)}</span></span><span class="muted small">${wins} beating${wins === 1 ? '' : 's'}</span></div>`;
     }).join('');
+    const correspondence = rack.map((c) => {
+      const sp = cfg.species[c.sp]; if (!sp) return '';
+      const sc = R.scoreShowCard(cfg, c, theme);
+      return `<div class="trade-row card-rival"><span class="tr-name">${esc(c.from)} — <b>${esc(c.n)}</b> <span class="chip gold">Show Card</span><span class="muted small">${esc(sp.name)}${c.note ? ` · “${esc(c.note)}”` : ''}</span></span><span class="muted small">scores <b>${sc.total}</b> here</span></div>`;
+    }).join('');
     return `<div class="view-head"><div><h1 class="view-title">The Show</h1><div class="view-sub">Every fortnight the committee hangs its lanterns and judges natural form. Rivals arrive with their own signatures; beat one three times and they will send you a cutting.</div></div></div>
       ${banner}
       <div class="show-grid">
@@ -694,6 +734,112 @@ export class UI {
             <p class="rule-note">Form comes from bloom size; condition from vigour and freedom from ailment; rarity from the species and any cultivar; theme carries a weight of ${theme.bonus} for a matching specimen. Named cultivars add ${cfg.shows.weights.cultivarBonus}; variegation and show lure flatter a little. Implants win nothing here — the judges want natural form, and a modified entry risks a scandal.</p>
           </section>
           <section class="panel-card" style="margin-top:14px"><div class="card-title">The rivals</div>${rivals}</section>
+          <section class="panel-card" style="margin-top:14px"><div class="card-title">Correspondence rivals</div>
+            ${correspondence || '<p class="rule-note">No Show Cards are on your rack. Paint one from a bloom in full and send it from The Post; a friend’s card imported here joins your next show as an extra rival.</p>'}
+            <div class="post-actions"><button class="btn tiny ghost" data-action="nav" data-view="post">Open The Post</button></div>
+          </section>
+        </div>
+      </div>`;
+  }
+
+  // ---------- the post: async multiplayer ----------
+  renderPost() {
+    const { config: cfg, state: s } = this.app;
+    const sh = s.share;
+    const weekly = SH.weeklyInfo(cfg);
+    const weeklyNow = weekly.code === sh.code;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const dayLabel = (iso) => { const [, m, d] = iso.split('-').map(Number); return `${d} ${months[m - 1]}`; };
+    const ownName = SH.cleanText(sh.displayName, 24) || SH.defaultGrowerName(s);
+    const base = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? `${location.origin}${location.pathname}` : '';
+    const invite = `${base}#tenancy=${sh.code}`;
+    const theme = R.currentTheme(s, cfg);
+    const maxLen = (cfg.share && cfg.share.maxCodeLength) || 5000;
+    const maxCards = (cfg.share && cfg.share.maxCards) || 8;
+
+    const boardRows = SH.boardFor(s, cfg).map((e, i) => `<div class="board-row${e.own ? ' me' : ''}">
+        <span class="board-place">${i + 1}</span>
+        <div class="board-who"><b>${esc(e.who)}</b>${e.own ? ' <span class="chip gold">You</span>' : ''}<small>${esc(e.rank)} · ${e.shows} show${e.shows === 1 ? '' : 's'}${e.best ? ` · best ${esc(R.ordinal(e.best))}` : ''} · ${fmt(e.reknown)} Reknown</small></div>
+        <div class="board-num"><b>${fmt(e.insight)}</b><small>Insight</small></div>
+        <div class="board-num"><b>${e.day}</b><small>Day</small></div>
+        ${e.own ? '<span class="board-remove"></span>' : `<button class="btn tiny ghost board-remove" data-action="remove-result" data-who="${esc(e.who)}" aria-label="Remove ${esc(e.who)} from the board" title="Remove from the board">×</button>`}
+      </div>`).join('');
+
+    let bloomRows = '';
+    s.beds.forEach((bed, i) => {
+      const p = R.livingPlant(bed); if (!p || !R.isBloom(cfg, p)) return;
+      const built = SH.buildShowCard(s, cfg, i, { from: ownName, note: '' });
+      if (!built.ok) return;
+      const sc = R.scoreShowCard(cfg, built.card, theme);
+      bloomRows += `<div class="post-row"><div class="post-row-main"><b>${esc(R.plantDisplay(p, cfg))}</b><small>${esc(cfg.species[p.species].name)} · scores <b>${sc.total}</b> under this fortnight’s theme, “${esc(theme.name)}”</small></div><button class="btn small" data-action="copy-card" data-bed="${i}">Copy show card</button></div>`;
+    });
+
+    const rack = (sh.cards || []).map((c) => {
+      const sp = cfg.species[c.sp]; if (!sp) return '';
+      const sc = R.scoreShowCard(cfg, c, theme);
+      return `<div class="post-row rack-row"><div class="post-row-main"><b>${esc(c.n)}</b><span class="chip gold">from ${esc(c.from)}</span><small>${esc(sp.name)}${c.cv ? ' · named cultivar' : ''}${c.note ? ` · “${esc(c.note)}”` : ''} · scores <b>${sc.total}</b> under the current theme</small></div><button class="btn tiny ghost" data-action="remove-card" data-card="${esc(c.id)}" aria-label="Remove ${esc(c.n)} from the rack">Remove</button></div>`;
+    }).join('');
+
+    return `<div class="view-head"><div><h1 class="view-title">The Post</h1><div class="view-sub">No two growers need be awake at once. Share the exact glasshouse by tenancy code, post each other your results, and send a bloom to compete in a friend’s next show as a correspondence card.</div></div></div>
+      <div class="post-grid">
+        <div class="post-col">
+          <section class="panel-card">
+            <div class="card-title">The Weekly Tenancy</div>
+            <p class="rule-note">Everyone who enters this week’s code begins the same glasshouse on Day 1: one seed, the same hidden start, the same weather, the same rivals. Play at your own pace, then post your result card.</p>
+            <div class="weekly-plate">
+              <div><span class="post-eyebrow">This week</span><div class="weekly-name">${esc(weekly.id)}</div><div class="weekly-dates">${dayLabel(weekly.monday)} – ${dayLabel(weekly.sunday)} · resets every Monday</div></div>
+              <div class="weekly-side">${weeklyNow ? '<span class="chip good">You are tending it</span>' : '<button class="btn primary small" data-action="start-weekly">Begin this week</button>'}</div>
+            </div>
+            <label class="field" for="weekly-code">Weekly code</label>
+            <div class="post-code-row"><input id="weekly-code" class="share-input code" readonly value="${esc(weekly.code)}" aria-label="Weekly tenancy code"><button class="btn tiny ghost" data-action="copy-weekly">Copy</button></div>
+          </section>
+
+          <section class="panel-card">
+            <div class="card-title">Your tenancy</div>
+            <p class="rule-note">Your tenancy code names your exact glasshouse. Send the code or the invitation link to a friend; opening the link begins the same tenancy from Day 1.</p>
+            <label class="field" for="tenancy-code">Tenancy code</label>
+            <div class="post-code-row"><input id="tenancy-code" class="share-input code" readonly value="${esc(sh.code)}" aria-label="Your tenancy code"><button class="btn small" data-action="copy-code">Copy code</button></div>
+            <label class="field" for="tenancy-link">Invitation link</label>
+            <div class="post-code-row"><input id="tenancy-link" class="share-input subtle" readonly value="${esc(invite)}" aria-label="Invitation link"><button class="btn small" data-action="copy-invite">Copy link</button></div>
+            <p class="rule-note">${sh.weekly ? `You are playing the Weekly Tenancy for <b>${esc(sh.weekly.id)}</b>.` : sh.challengeFrom ? `This tenancy was taken up from ${esc(sh.challengeFrom)}.` : 'This is a private tenancy raised in this browser.'} Codes grow from your current version of the rules; a code from an older or newer version is refused rather than played wrongly.</p>
+            <label class="field" for="tenancy-input">Join a friend’s tenancy</label>
+            <div class="post-join"><input id="tenancy-input" class="share-input" placeholder="GLH1-XXXXXXX-XXXXXXX-XX, or paste their invitation link" maxlength="${maxLen}" autocomplete="off" spellcheck="false"><button class="btn small" data-action="join-tenancy">Check code</button></div>
+          </section>
+
+          <section class="panel-card">
+            <div class="card-title">Same tenancy, side by side</div>
+            <p class="rule-note">Your row is always live. Paste a friend’s result card to add them; higher Insight leads, and on a tie the earlier Day wins. This board is kept in your browser and compares only growers on this tenancy’s code.</p>
+            <div class="board">${boardRows}</div>
+            <label class="field" for="result-card">Your result card</label>
+            <div class="post-code-row"><input id="result-card" class="share-input subtle" readonly value="${esc(SH.encodeResult(s, cfg))}" aria-label="Your result card"><button class="btn small primary" data-action="copy-result">Copy result</button></div>
+            <label class="field" for="result-input">Paste a result card from the same tenancy</label>
+            <textarea id="result-input" class="share-area" rows="2" maxlength="${maxLen}" placeholder="GLH1R..." spellcheck="false"></textarea>
+            <div class="post-actions"><button class="btn small" data-action="import-result">Enter on the board</button></div>
+          </section>
+        </div>
+
+        <div class="post-col">
+          <section class="panel-card">
+            <div class="card-title">Correspondence Show Cards</div>
+            <p class="rule-note">Paint a card from a specimen in full bloom and send it to a friend. When they import it, your plant joins their show as an extra rival, judged under their theme and their rules. A card claims only a bloom’s form; it can never hand over items, coins or Insight.</p>
+            <div class="post-form-grid">
+              <div><label class="field" for="share-name">Signed</label><input id="share-name" class="share-input" data-share-name maxlength="24" autocomplete="off" value="${esc(sh.displayName || '')}" placeholder="${esc(SH.defaultGrowerName(s))}"></div>
+              <div><label class="field" for="card-note">A line on the back</label><input id="card-note" class="share-input" maxlength="80" autocomplete="off" placeholder="Mind the frost."></div>
+            </div>
+            <div class="subhead">Specimens in bloom</div>
+            ${bloomRows || '<p class="empty-note">No specimen is in full bloom yet. A card can only be painted at full bloom; bring a plant on first.</p>'}
+            <label class="field" for="card-import">A card that arrived for you</label>
+            <textarea id="card-import" class="share-area" rows="3" maxlength="${maxLen}" placeholder="GLH1C..." spellcheck="false"></textarea>
+            <div class="post-actions"><button class="btn small primary" data-action="import-card">Import show card</button></div>
+            <div class="subhead">Your correspondence rack <span class="muted">${(sh.cards || []).length} / ${maxCards}</span></div>
+            ${rack || '<p class="empty-note">No cards on the rack yet. Every card imported here appears as an extra rival at your next show, then stays for the ones after.</p>'}
+          </section>
+
+          <section class="panel-card">
+            <div class="card-title">How cards travel</div>
+            <p class="rule-note">A tenancy code is a seed and a rules fingerprint: around 24 characters. A result card or Show Card is a short line beginning <code>GLH1R.</code> or <code>GLH1C.</code> whose checksum catches a cut-off or a changed letter. Send them by any chat, letter or note that carries text.</p>
+            <p class="rule-note">Nothing here is sent anywhere by the game. There is no account and no central leaderboard: the board and rack live with this tenancy in this browser, so two friends compare by exchanging cards. Treat cards as friendly claims, not proof — anyone can edit their own save.</p>
+          </section>
         </div>
       </div>`;
   }
@@ -820,6 +966,32 @@ export class UI {
     this._toastTimer = setTimeout(() => { if (el.isConnected) el.remove(); }, 2600);
   }
 
+  _value(selector) {
+    const el = document.querySelector(selector);
+    return el ? String(el.value == null ? '' : el.value) : '';
+  }
+
+  async _copy(text, okMessage, selectId) {
+    let done = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); done = true; }
+    } catch (err) { done = false; }
+    if (!done) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.left = '-9999px';
+        document.body.appendChild(ta); ta.select();
+        done = document.execCommand('copy');
+        ta.remove();
+      } catch (err) { done = false; }
+    }
+    if (done) { this._toast(okMessage); return true; }
+    const el = selectId ? document.getElementById(selectId) : null;
+    if (el) { el.focus(); if (el.select) el.select(); }
+    this._toast(el ? 'Your browser would not copy it for me — the text is selected, so press Ctrl+C.' : 'Your browser blocked copying just now. Try once more.');
+    return false;
+  }
+
   _onClick(e) {
     const target = e.target.closest('[data-action]');
     if (!target) return;
@@ -851,8 +1023,8 @@ export class UI {
       case 'plant': { const res = R.plantFromStock(s, cfg, app.selectedBed, target.dataset.kind, Number(target.dataset.index)); if (res.ok) doCommit(); else this._toast(res.message); break; }
       case 'ask-build': app.modal = { type: 'build' }; doCommit(); break;
       case 'build-bed': { const res = R.buyBed(s, cfg, target.dataset.type); if (res.ok) { app.modal = null; doCommit(); } else this._toast(res.message); break; }
-      case 'modal-close': app.modal = null; doCommit(); break;
-      case 'modal-backdrop': if (e.target === target) { app.modal = null; doCommit(); } break;
+      case 'modal-close': app.modal = null; if (app.clearInvite) app.clearInvite(); doCommit(); break;
+      case 'modal-backdrop': if (e.target === target) { app.modal = null; if (app.clearInvite) app.clearInvite(); doCommit(); } break;
       case 'ask-wipe': app.modal = { type: 'wipe' }; doCommit(); break;
       case 'confirm-wipe': app.modal = null; app.newGame(); break;
       case 'dismiss-rank': s.pendingRankUp = null; doCommit(); break;
@@ -882,12 +1054,101 @@ export class UI {
       case 'capture-lamp-toggle': { if (app.capture && !app.capture.result && (s.inventory.items.pheromone_lamp || 0) > 0) { app.capture.lamp = !app.capture.lamp; doCommit(); } break; }
       case 'capture-strike': this.strike(); break;
       case 'capture-close': app.capture = null; doCommit(); break;
+
+      // ---------- The Post: async multiplayer ----------
+      case 'copy-weekly': { const w = SH.weeklyInfo(cfg); this._copy(w.code, 'Weekly tenancy code copied.', 'weekly-code'); break; }
+      case 'start-weekly': {
+        const w = SH.weeklyInfo(cfg);
+        if (w.code === s.share.code) { this._toast('You are already tending this week’s tenancy.'); break; }
+        app.modal = { type: 'tenancy-confirm', seed: w.seed, code: w.code, weekly: { id: w.id, monday: w.monday, sunday: w.sunday } };
+        doCommit(); break;
+      }
+      case 'copy-code': this._copy(s.share.code, 'Tenancy code copied.', 'tenancy-code'); break;
+      case 'copy-invite': {
+        const base = (typeof location !== 'undefined' && location.origin && location.origin !== 'null') ? `${location.origin}${location.pathname}` : '';
+        this._copy(`${base}#tenancy=${s.share.code}`, 'Invitation link copied. Whoever opens it can begin this exact tenancy.', 'tenancy-link'); break;
+      }
+      case 'join-tenancy': {
+        const parsed = SH.parseTenancyCode(this._value('#tenancy-input'), cfg);
+        if (!parsed.ok) { this._toast(parsed.error); break; }
+        if (parsed.code === s.share.code) { this._toast('You are already tending this tenancy.'); break; }
+        const w = SH.weeklyInfo(cfg);
+        app.modal = { type: 'tenancy-confirm', seed: parsed.seed, code: parsed.code, weekly: parsed.seed === w.seed ? { id: w.id, monday: w.monday, sunday: w.sunday } : null };
+        doCommit(); break;
+      }
+      case 'accept-tenancy': {
+        const m = app.modal;
+        if (!m || m.type !== 'tenancy-confirm') break;
+        app.newGame({ seed: m.seed, weekly: m.weekly || null, challengeFrom: m.weekly ? 'the Weekly Tenancy' : 'a friend’s tenancy code' });
+        this._toast('A new tenancy begins: Day 1, the same seed and weather as everyone on its code.');
+        break;
+      }
+      case 'accept-invite': {
+        const m = app.modal;
+        if (!m || m.type !== 'invite') break;
+        app.newGame({ seed: m.invite.seed, weekly: m.invite.weekly || null, challengeFrom: 'an invitation' });
+        this._toast('The invitation is accepted. Your glasshouse starts from Day 1 with its new neighbours in mind.');
+        break;
+      }
+      case 'copy-result': this._copy(SH.encodeResult(s, cfg), 'Result card copied. Send it to the other growers on this tenancy.', 'result-card'); break;
+      case 'import-result': {
+        const raw = this._value('#result-input').trim();
+        const maxLen = (cfg.share && cfg.share.maxCodeLength) || 5000;
+        if (raw.length > maxLen) { this._toast('That is far longer than a result card should be. Paste only the GLH1R line.'); break; }
+        const dec = SH.decodeResult(raw, cfg);
+        if (!dec.ok) { this._toast(dec.error); break; }
+        const ent = dec.entry;
+        const own = SH.cleanText(s.share.displayName, 24) || SH.defaultGrowerName(s);
+        if (ent.code !== s.share.code) { this._toast('That result belongs to another tenancy. Only growers on your tenancy’s code can stand on this board.'); break; }
+        if (ent.who.toLowerCase() === own.toLowerCase()) { this._toast('That card is signed with your own name. Sign your own result with a different name, or ask them to.'); break; }
+        const key = ent.who.toLowerCase();
+        const at = s.share.board.findIndex((x) => String(x.who).toLowerCase() === key);
+        if (at >= 0) s.share.board[at] = { ...ent };
+        else {
+          const max = (cfg.share && cfg.share.maxBoard) || 32;
+          if (s.share.board.length >= max) { this._toast(`The board is full (${max} cards). Remove someone first.`); break; }
+          s.share.board.push({ ...ent });
+        }
+        doCommit();
+        this._toast(`${ent.who} entered on the board: ${fmt(ent.insight)} Insight on Day ${ent.day}.`);
+        break;
+      }
+      case 'remove-result': { const who = target.dataset.who; s.share.board = s.share.board.filter((x) => String(x.who) !== who); doCommit(); break; }
+      case 'copy-card': {
+        const from = this._value('#share-name').trim() || SH.defaultGrowerName(s);
+        const built = SH.buildShowCard(s, cfg, Number(target.dataset.bed), { from, note: this._value('#card-note') });
+        if (!built.ok) { this._toast(built.error); break; }
+        this._copy(SH.encodeShowCard(built.card, cfg), `${built.card.n} is ready to send. Paste the card to a friend.`);
+        break;
+      }
+      case 'import-card': {
+        const raw = this._value('#card-import').trim();
+        const maxLen = (cfg.share && cfg.share.maxCodeLength) || 5000;
+        if (raw.length > maxLen) { this._toast('That is far longer than a Show Card should be. Paste only the GLH1C line.'); break; }
+        const dec = SH.decodeShowCard(raw, cfg);
+        if (!dec.ok) { this._toast(dec.error); break; }
+        if (s.share.cards.some((c) => c.id === dec.card.id)) { this._toast('That card is already on your correspondence rack.'); break; }
+        const maxCards = (cfg.share && cfg.share.maxCards) || 8;
+        if (s.share.cards.length >= maxCards) { this._toast(`The rack is full (${maxCards} cards). Remove one before importing another.`); break; }
+        s.share.cards.push({ ...dec.card });
+        doCommit();
+        this._toast(`${dec.card.from}’s ${dec.card.n} is on the rack and will compete at your next show.`);
+        break;
+      }
+      case 'remove-card': { const id = target.dataset.card; s.share.cards = s.share.cards.filter((c) => c.id !== id); doCommit(); break; }
       default: break;
     }
   }
 
   _onChange(e) {
-    // selects need no immediate action; buttons read their values.
+    const t = e.target;
+    if (t && t.matches && t.matches('[data-share-name]')) {
+      // Keep the signature as it is typed, without re-rendering the view out
+      // from under the field. Copy actions read the input directly; saves and
+      // result cards read state.share.displayName.
+      this.app.state.share.displayName = SH.cleanText(t.value, 24);
+      if (this.app.silentSave) this.app.silentSave();
+    }
   }
 
   _onKey(e) {
@@ -895,7 +1156,7 @@ export class UI {
     if (app.capture && !app.capture.result && (e.code === 'Space' || e.key === ' ')) { e.preventDefault(); this.strike(); return; }
     if (e.key === 'Escape') {
       if (app.capture) { app.capture = null; app.commit(); }
-      else if (app.modal) { app.modal = null; app.commit(); }
+      else if (app.modal) { app.modal = null; if (app.clearInvite) app.clearInvite(); app.commit(); }
     }
   }
 

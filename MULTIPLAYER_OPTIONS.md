@@ -1,57 +1,103 @@
-# Async multiplayer — options explored
+# Async multiplayer — options and what shipped
 
-*Status: exploration only. Nothing in this document is implemented in the shipped game, and no accounts, backend or network calls were added.*
+*Status: **A (tenancy codes + result cards), B (Show Cards) and D (the Weekly Tenancy seed) are implemented** in the static game as "The Post". Nothing is sent anywhere by the game: there is still no backend, no account and no network call beyond fetching the site's own files. C, E, F, G and H remain design options only.*
 
-The shipped Glasshouse is a static site with a local save. Any multiplayer therefore has to answer two questions first: **how does data move between players without a server** (share codes, pasted text, URL fragments, or a static file published with the game), and **how much do we care about cheating**. A localStorage save is editable by its owner; for friendly, asynchronous play the right posture is trust plus lightweight checks rather than anti-cheat theatre.
-
-"Async" here means players never need to be online at the same time.
+"Async" means players never need to be online at the same time. The shipped features answer two questions: **how does data move without a server** (short text codes pasted through any chat) and **how much do we care about cheating** (friendly trust plus checksums and local re-scoring, not anti-cheat theatre).
 
 ---
 
-## Comparison
+## What is live now — "The Post" tab
 
-| # | Option | What players do | Data path | Infrastructure | Effort | Cheat risk | Fit with The Glasshouse |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| A | **Seeded Tenancy Challenge** | Everyone plays the same week's seed (same hidden starting cause, same weather stream, same rival luck) and compares Insight, rank and show record. | Weekly seed published as a small static JSON file with the site (or simply a shared seed string). Results are screenshots or a pasted result code. | None (static file; can be produced by hand or by an OpenMausBot routine). | Low — 0.5–1 day | High if results are just text; Medium if a replayable action log is shared | Very high: the game is already seeded and deterministic. |
-| B | **Show Cards / Correspondence Fêtes** | Export a bloom as a compact "show card" and send it to a friend. The friend imports it; that specimen appears as an extra rival in their next show, with a short line from you. | Share code or URL fragment (base64url JSON + checksum), pasted into a modal or opened as a link. | None. | Low–Medium — 1–2 days | Trust-based; a checksum stops typos, not forgery. A card can only claim a plant, never grant items. | Very high: the show/rival structure already produces a compact scoring summary; rivals are the heart of the game. |
-| C | **Friend-chosen Rival Cards ("The Rivals Write Back")** | Before a show week, a friend fills in a small card: which rival turns up, which of your bays gets a chill or a pest, which theme they will push, and a taunting line. You import it; the card resolves over the following days. | Same share-code / URL-fragment mechanism as B. | None, but new effect rules and config. | Medium — 2–3 days (design + effects + UI) | Low harm: accepted by the host, so it is consent-by-import. | High: turns the rival cast into real asynchronous opponents. Needs design sign-off because it adds effects (new “plot” system) not in the brief. |
-| D | **Weekly Arcade Bulletin (shared metagame)** | Everyone plays the same week's "bulletin": one fixed seed, a featured show theme, rotating keeper wants/prices and fixed rival scores. The bulletin is a static JSON published with the site; the game loads it if present. | Static file in the repo (or fetched only when the player opts in). | None beyond publishing; ideally produced by a routine. | Low–Medium — 1–2 days | None needed: it is shared context, not player-versus-player. | High: gives a weekly rhythm, ties Arcade restock to real weeks, and needs no new netcode. |
-| E | **Asynchronous Co-op Conservatory** | Two growers share one glasshouse: each morning one of them takes the two interventions, then hands over. Notes are left in the journal. | Phase 1: export/import the save as a code (clunky but zero infrastructure). Phase 2: small sync service with room codes. | Phase 2 needs a backend (Supabase, Firebase, PartyKit/Durable Objects, or similar) and some notion of identity. | High — 3–7 days | Depends on backend. | Medium–High: lovely tonally (a pair of obsessives sharing a boiler), but conflicts with the no-backend/no-accounts brief and introduces conflict handling, cost and privacy questions. |
-| F | **Ghost Races / daily tenancy** | A daily or weekly "Tenancy of the Morning": fixed seed and fixed affliction, one attempt per day, personal best table. | Local only unless results are shared; otherwise same as A/D. | None–Low. | Low, overlaps A. | — | Medium: more of a puzzle mode; the fortnightly show already supplies rhythm. |
-| G | **Real-time / turn-based online (WebSocket or WebRTC)** | Live shared conservatories, live showrooms, chat. | Server or peer-to-peer with a signalling service. | Required. | Very high. | High. | Low for now: the game's tempo is days and fortnights, not seconds. Realtime adds cost and scope for little thematic gain. |
-| H | **Federated / ActivityPub, bots as rival players** | Bots or other servers publish rival results your game could read. | Federation servers. | High. | Very high. | — | Over-engineered for this brief. |
+### A. Seeded tenancy codes
+
+Every new glasshouse has a seed. The seed determines the hidden starting cause, trait rolls, weather plan, pest draws, rival luck and graft jitter. A **tenancy code** packages that seed with a fingerprint of the current rules:
+
+```
+GLH1-<rules fingerprint, base36 7>-<seed, base36 7>-<checksum, base36 2>
+```
+
+- **Your tenancy:** The Post shows your code and an invitation link (`…#tenancy=GLH1-…`). Copy either to a friend. Pasting a code or link into "Join a friend's tenancy" checks it and asks before replacing your current glasshouse; opening an invitation link with no save begins that tenancy straight away, while an existing save is asked first.
+- **Same start, own branch:** Everyone entering the code starts from Day 1 with the same seed. From there each grower makes their own choices; the random stream is shared but the branch is personal.
+- **Version guard:** The code carries a fingerprint of `config.json`. A code from different rules is refused with a plain reason instead of silently producing a different game. After a config update, an existing save keeps its seed and gets a fresh code for the new rules.
+- **Old saves:** Saves made before The Post existed are given a code seeded from the point in their random stream where they were saved. New games carry their true starting seed.
+
+### A. Result cards and the comparison board
+
+The Post generates a **result card** for your current tenancy — a compact line beginning `GLH1R.` carrying your tenancy code, pen name, day, Insight, Reknown, shows entered and best placing.
+
+- Paste a friend's result card into the board on the same tenancy code. Your own row is always live.
+- Ranking: **higher Insight first; on a tie, the grower who reached it on an earlier Day; then Reknown.** The rank shown is computed locally from the Insight on the card.
+- Cards from another tenancy code are refused. Cards signed with your own name are refused. Re-importing the same name updates that grower's row. The board holds up to `share.maxBoard` cards (32) and is stored only in your browser.
+- Result cards have a checksum to catch a cut-off or a changed letter, and include the tenancy code so they cannot be replayed on another tenancy. **They are not cryptographically signed.** A determined player can edit a save and generate any result card; treat the board as friendly comparison, not proof.
+
+### B. Correspondence Show Cards
+
+A **Show Card** begins `GLH1C.` and is painted from a specimen in **full bloom**. It carries the plant's display name, species, cultivar name, bloom traits (clamped to 0–100), rarity, lure flag, extra tags, your pen name and an optional line up to 80 characters. It carries the rules fingerprint and has no score inside: the receiver's game **re-scores the claimed bloom locally** under the current show's theme and rules.
+
+- Send it by any text channel. The receiver pastes it into The Post; it goes on their correspondence rack (default 8 cards, `share.maxCards`).
+- Every imported card enters the next show as an **extra rival**, alongside the four regular rivals. The Show view lists them under "Correspondence rivals" with their score for the current theme. With three cards a show has eight entrants instead of five.
+- A card can only claim a plant's bloom form. It cannot grant coins, items, Insight, cuttings or unlock progress; built-in rival arcs only count the four regular rivals. Winning or losing against a card can of course change your placing and purse — that is the point of a rival.
+- Imports are de-duplicated by checksum. A card grown under different rules is declined politely. Cards live with the current tenancy: beginning a new tenancy clears the rack.
+- Claims are sanitised on both build and import: unknown species refused, numbers clamped, text lengths capped, tags restricted to simple lowercase words and limited to eight.
+
+### D. The Weekly Tenancy
+
+A fresh shared seed every ISO week (UTC), derived on the fly from `share.weeklySalt` and the week id, so no file needs republishing each Monday:
+
+```
+seed = fnv1a(weeklySalt + ":" + "2027-W01")
+```
+
+The Post shows the current week, its dates (Monday to Sunday) and the weekly code. "Begin this week" asks once, then starts that tenancy from Day 1; it resets automatically when the week rolls over. Since that seed fixes the starting cause, weather, rivals and show theme sequence, everyone on the weekly code is comparing like with like. This is the shared metagame part of D; there is no separate `bulletin.json` with hand-picked themes or keeper wants.
+
+### What cards and codes look like
+
+| Item | Prefix | Typical length | Carries | Protection |
+| --- | --- | --- | --- | --- |
+| Tenancy code | `GLH1-` | 23 chars | rules fingerprint, 32-bit seed, checksum | checksum + rules fingerprint |
+| Invitation link | URL `#tenancy=` | ~75 chars | the same code | same |
+| Result card | `GLH1R.` | ~150–180 chars | tenancy code, pen name, day, Insight, Reknown, shows, best placing | checksum + tenancy/rules code |
+| Show Card | `GLH1C.` | ~330–450 chars | rules fingerprint, species, name, cultivar, traits, rarity, tags, from, note | checksum + rules fingerprint; local re-score; clamped claims |
+
+All card payloads are compact JSON → base64url → a 7-character base36 FNV-1a checksum. Whitespace and line wraps are ignored when pasting. Encoding and decoding live in `src/share.js` and are covered by `tests/share.test.mjs`.
 
 ---
 
-## Recommended sequence (when the user asks for multiplayer)
+## What was considered and deliberately left out
 
-1. **A — Seeded Tenancy Challenge**, because almost all of it exists:
-   - `newGame(config, {seed})` already makes cause, weather plan, pest draws, rival scores and graft jitter reproducible from `state.rngState`.
-   - Add a "Tenancy Code" (e.g. `GLH1-7F3K-92QA`) that encodes the seed + a rules fingerprint (`meta.version` + a hash of `config.json`). Players enter a friend's code to start the same tenancy.
-   - Comparison is simply: what rank, what Insight, what show record did you reach by Day N? Optional *replay code*: the action list (one small token per day, e.g. `W,S` = Water, Stoke) can be re-simulated by `rules.js` under Node, so a shared result can be verified cheaply. That keeps the "trust but verify" cost near zero and needs no server.
-   - Caveat: gale drift, pest arrivals and randoms consume the shared stream, so identical choices produce identical worlds, but different action counts do not desynchronise anything that matters for fairness — each player lives in their own branch of the same seed.
-2. **B — Show Cards**, for direct player-to-player colour:
-   - Card payload sketch: `{ v: 1, code: "GLH1-…", name: "Solwrithe", species: "glass_orchid", cultivar: "Solwrithe", traits: {…}, rarity: 4, tags: […], score: 94.2, breakdown: {…}, day: 26, from: "Peter", note: "Mind the frost." }` → JSON → base64url → short checksum. Typical length 300–450 characters, comfortably paste-able.
-   - Import: the card is stored in `state.post.cards` and added to the next show's standings as a fifth/sixth rival using the score on the card (or re-scored locally from traits). No state-changing effects beyond rivalry and a line in the journal.
-   - Show a "Post" section on the Show view: “Copy my champion's card” / “Paste a card”.
-3. **D — Weekly Bulletin**, if a regular shared rhythm is wanted: a static `bulletin.json` (seed, theme, featured rivals, one Arcade special) published alongside the game, optionally produced by an OpenMausBot routine. Purely additive to options; no accounts.
-4. **C — Rival Cards**, only after agreeing the added "plot" effects (a chill, a pest, a theme push); this is new system design and should be confirmed before building, per the brief's rule.
-5. **E/G** are deliberately not recommended unless the user decides to relax "no backend, no accounts, no network calls" for a separate online mode. If that day comes: a tiny service with room codes (e.g. Supabase or PartyKit) would suit asynchronous hand-off better than realtime WebSockets.
+| # | Option | What players would do | Infrastructure | Why not built now |
+| --- | --- | --- | --- | --- |
+| C | **Rival Cards ("The Rivals Write Back")** | Send a card choosing a rival, a chill/pest for a bay, or a theme push, with a taunt. | None, but new "plot" effect rules and UI. | Adds effects beyond the brief and beyond friendly competition; needs its own design and balance pass. The codec from B could carry it later. |
+| E | **Async co-op conservatory** | Two growers share one glasshouse, one taking each day's interventions and leaving notes. | Phase 1 export/import save; Phase 2 a sync service. | Whole saves are tens of KB and co-op needs conflict handling and an identity model. A backend would break the no-account, no-backend simplicity. |
+| F | **Ghost races / daily challenge** | One fixed puzzle seed per day, one attempt, personal best. | None. | Largely covered by the Weekly Tenancy; a daily variant is only a different clock rule if wanted later. |
+| G | **Realtime or live shared rooms** | WebSockets/WebRTC showrooms, chat, simultaneous play. | Server or signalling service. | The game's tempo is days and fortnights. Realtime adds cost, moderation and failure modes for little thematic gain. |
+| H | **Federation / ActivityPub / bot rivals** | Other servers or bots publish rivals and results. | Federation servers. | Over-engineered for a static personal game. |
 
-## What would need to change in the codebase (for A and B)
+### If a true global layer is wanted later
 
-- `src/share.js` (new): base64url encode/decode, checksum, seed-code formatting, card schema validation, rules fingerprint. Pure and Node-testable.
-- `src/rules.js`: accept an explicit seed from the UI (already supported); a helper to score a foreign show card for standings; no rule changes for A.
-- `src/ui.js`: “The Post” modal on the Show view; “Enter a tenancy code” on the new-game screen; a toast on rank-up (exists).
-- `src/main.js`: start with `newGame(config, { seed })` when a tenancy code is present.
-- `tests/`: codec round-trip and checksum rejection; replay determinism for the same seed and the same action sequence.
-- `config.json`: `"share": { "enabled": true, "checksumSalt": "…", "bulletin": "bulletin.json" }`, card length limits, and (for C only) plot definitions.
-- Privacy: share codes contain only game data and an optional display name typed by the player; nothing is transmitted by the game itself.
+A central leaderboard, automatic result submission, accounts, cloud saves or live co-op all need a backend the static site does not have. The cheapest credible route would be a tiny service (for example Supabase, Cloudflare D1/Workers or PartyKit) with: a submit endpoint that holds the source of truth for scores; a `GET /tenancies/:code/board`; rate limiting; and optional replay-action logs for verification. That needs an owner decision, a host, a privacy notice and ongoing maintenance, so it was not smuggled in under "explore options".
 
-## Honest risks
+---
 
-- **Edited saves and forged cards.** With no server, any shared score or card can be fabricated by a determined user. Treat these as friendly comparisons. Replay codes (A) raise the bar for results at negligible cost; cards (B) are not worth cryptographically protecting.
-- **Version drift.** Codes and cards must carry `meta.version` and a rules fingerprint; a mismatch should be politely refused with “this card was grown under different rules”.
-- **Code length.** Plant cards are small; whole saves are not (tens of KB) and would need compression before paste-based co-op (E) is tolerable.
-- **Duplicated config knowledge.** A bulletin or weekly seed published outside the repo must be kept in step with `config.json`; a fingerprint check protects players from silent mismatches.
-- **No notifications.** Async play means “check back later”; OpenMausBot could carry the social layer (weekly prompts, chasing a friend's score) without the game itself touching the network.
+## Honest risks and limits
+
+- **Forgery:** checksums catch damage, not deliberate edits. A determined player can forge a result card or inflate a Show Card's bloom traits within the clamps. Cards are friendly correspondence, not ranked competition.
+- **No central board:** two friends compare by exchanging cards; there is no automatic submission, no notifications and no worldwide rankings. The weekly tenancy only shares a seed until people exchange cards.
+- **Version drift:** both card families and tenancy codes carry a rules fingerprint; a mismatch is refused with an explanation. Updating `config.json` changes that fingerprint, so old shared codes/cards may be declined — they were grown under other rules.
+- **Power in a strong card:** a Show Card with a strong cultivar, lure and theme-matching tag can beat the built-in rivals easily. That is intended bragging rights, but a host who wants a gentler show can remove the card from the rack before entering.
+- **Fairness of branches:** same seed and same actions give the same world; different choices fork each grower's own branch. Players on the same tenancy can compare Insight on a given day, not identical events.
+- **Browser-local state:** the board, rack and save live in `localStorage` for one origin. Another device starts fresh unless a tenancy code is entered; your board entries do not travel automatically with it.
+- **ISO week timezone:** the Weekly Tenancy changes at Monday 00:00 UTC. In the UK that is Monday midnight (00:00 GMT in winter, 01:00 BST in summer).
+
+---
+
+## Files that implement it
+
+- `src/share.js` — pure codecs: rules fingerprint, tenancy codes, ISO-week seed, result cards, Show Cards, sanitising, board sorting and pen names.
+- `src/rules.js` — `newGame({ seed, weekly })` records the seed/code in `state.share`; `showCardPlant` / `scoreShowCard` re-score a foreign bloom; `enterShow` adds imported cards as extra rivals; best placing tracked in `state.stats.bestPlacement`.
+- `src/state.js` — migrates old saves and gives them a tenancy code.
+- `src/main.js` — invitation links on boot and on `hashchange`; new-game options.
+- `src/ui.js` — "The Post" view, the invitation/tenancy modals, copy/import handlers, and the Show view's correspondence section.
+- `tests/share.test.mjs` — codec round-trips, tamper/mismatch refusal, weekly determinism, replay determinism, board ordering, Show Card clamping and a card competing in a show.
+
+Tunables live in `config.json` under `share`: `weeklySalt`, `maxCards`, `maxBoard`, `maxCodeLength`.

@@ -14,7 +14,7 @@ export async function loadConfig() {
 }
 
 export function validateConfig(cfg) {
-  const need = ['meta', 'save', 'day', 'start', 'ranks', 'unlocks', 'insight', 'boiler', 'actions', 'weather', 'afflictions', 'species', 'bedTypes', 'bedSlots', 'pests', 'items', 'shops', 'shows', 'grafting', 'market', 'blackMarket', 'patron', 'recipes', 'trade'];
+  const need = ['meta', 'save', 'day', 'start', 'ranks', 'unlocks', 'insight', 'boiler', 'actions', 'weather', 'afflictions', 'species', 'bedTypes', 'bedSlots', 'pests', 'items', 'shops', 'shows', 'grafting', 'blackMarket', 'patron', 'recipes', 'trade', 'share'];
   for (const k of need) if (!(k in cfg)) throw new Error(`config.json is missing the "${k}" section.`);
   if (!cfg.weather.types[cfg.start ? 'fair' : '']) return;
   if (!cfg.species[cfg.start.species]) throw new Error('config.json names a starting species that does not exist.');

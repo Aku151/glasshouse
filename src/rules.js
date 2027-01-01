@@ -3,6 +3,7 @@
 
 import { rand, randRange, chance, weightedPick, pick as rngPick } from './rng.js';
 import { award, unlocked, learnedMultiplier, rankFor, nextRank } from './leveling.js';
+import { tenancyCode } from './share.js';
 
 export const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 export const round1 = (v) => Math.round(v * 10) / 10;
@@ -92,6 +93,18 @@ export function newGame(config, opts = {}) {
   const state = {
     schema: config.save.schema,
     rngState: seed,
+    // Async multiplayer: the seed is the tenancy's identity. The code is a
+    // portable way to say "play this exact glasshouse". Cards and the local
+    // comparison board live with this tenancy.
+    share: {
+      seed,
+      code: tenancyCode(config, seed),
+      displayName: '',
+      weekly: opts.weekly || null,
+      challengeFrom: opts.challengeFrom || null,
+      cards: [],
+      board: [],
+    },
     day: 1,
     weatherPlan: ['fair'],
     actionsUsed: 0,
@@ -113,7 +126,7 @@ export function newGame(config, opts = {}) {
     glut: {},
     journal: [],
     pendingRankUp: null,
-    stats: { raised: 0, sold: 0, showsEntered: 0, crafts: 0, pestsCaught: 0 },
+    stats: { raised: 0, sold: 0, showsEntered: 0, crafts: 0, pestsCaught: 0, bestPlacement: 0 },
   };
   // the glasshouse opens under two calm days; after that the weather is drawn by weight.
   state.weatherPlan = [config.weather.types.fair ? 'fair' : Object.keys(config.weather.types)[0]];
@@ -1304,6 +1317,30 @@ function rollReward(state, config) {
   return null;
 }
 
+// A correspondence Show Card is re-scored locally under the current show's
+// theme and rules. Its sender cannot smuggle in a score: only the plant's
+// claimed form is trusted, and that is clamped when the card is decoded.
+export function showCardPlant(config, card) {
+  const sp = config.species[card.sp];
+  if (!sp) return null;
+  return {
+    species: card.sp,
+    traits: { ...sp.traits, ...(card.t || {}) },
+    vigour: 100, severity: 0, growth: 100, dead: false,
+    rarity: card.r || sp.rarity,
+    cultivar: card.cv ? { name: card.cv, parents: null, generation: 1 } : null,
+    extraTags: card.x && card.x.length ? card.x : null,
+    lure: !!card.l,
+    pests: [], implants: [], modified: false,
+  };
+}
+
+export function scoreShowCard(config, card, theme) {
+  const plant = showCardPlant(config, card);
+  if (!plant) return { total: 0, form: 0, condition: 0, rarity: 0, theme: 0, cultivar: 0, variegation: 0, lure: 0 };
+  return scorePlant(null, config, plant, theme);
+}
+
 export function enterShow(state, config, bedIndex) {
   if (state.day !== state.show.nextDay) return fail(state.day < state.show.nextDay ? `The show opens on Day ${state.show.nextDay}.` : 'The show has closed.');
   if (state.day < (state.showBanUntilDay || 0)) return fail(`You are barred from the shows until Day ${state.showBanUntilDay}.`);
@@ -1328,6 +1365,20 @@ export function enterShow(state, config, bedIndex) {
     return { id: r.id, name: r.name, species: config.species[r.species].name, score, line: r.line, rival: r };
   });
 
+  // Correspondence rivals: Show Cards imported from other growers. They are
+  // scored from the card's claimed bloom under today's theme; nothing else in
+  // the economy or rival-unlock arcs is affected.
+  const correspondence = [];
+  for (const card of (state.share && state.share.cards) || []) {
+    const sp = config.species[card.sp];
+    if (!sp) continue;
+    const sc = scoreShowCard(config, card, theme);
+    correspondence.push({
+      id: `card:${card.id}`, cardId: card.id, from: card.from, name: `${card.from} — ${card.n}`,
+      species: sp.name, score: sc.total, line: card.note || 'A card sent from another glasshouse.', correspondence: true,
+    });
+  }
+
   // Scandal check for modified specimens
   let scandal = false;
   if (plant.modified) {
@@ -1335,7 +1386,7 @@ export function enterShow(state, config, bedIndex) {
     scandal = chance(state, ch);
   }
 
-  const standings = [{ id: 'player', name: 'You', species: plant.cultivar ? `${playerName} (${speciesOf(config, plant).name})` : playerName, score: playerScore, isPlayer: true }, ...rivals.map(({ rival, ...rest }) => rest)];
+  const standings = [{ id: 'player', name: 'You', species: plant.cultivar ? `${playerName} (${speciesOf(config, plant).name})` : playerName, score: playerScore, isPlayer: true }, ...rivals.map(({ rival, ...rest }) => rest), ...correspondence];
   standings.sort((a, b) => b.score - a.score || (a.isPlayer ? -1 : 1));
   const placement = standings.findIndex((s) => s.isPlayer) + 1;
 
@@ -1351,8 +1402,10 @@ export function enterShow(state, config, bedIndex) {
     if (placement === 1) reward = rollReward(state, config);
     addJournal(state, `${circuit.name}: the ${playerName} takes ${ordinal(placement)} place. Purse ${purse} sovereigns, Reknown +${reknown}.${reward ? ` The committee also presses on you ${reward}.` : ''}`, 'show');
   } else {
-    addJournal(state, `${circuit.name}: the ${playerName} is not placed. Score ${playerScore}, fifth of five.`, 'show');
+    addJournal(state, `${circuit.name}: the ${playerName} is not placed. Score ${playerScore}, ${ordinal(placement)} of ${standings.length}.`, 'show');
   }
+
+  if (!scandal) state.stats.bestPlacement = state.stats.bestPlacement ? Math.min(state.stats.bestPlacement, placement) : placement;
 
   // Rival arcs
   const beaten = [];
@@ -1373,7 +1426,7 @@ export function enterShow(state, config, bedIndex) {
   state.show.lastResult = {
     day: state.day, circuit: circuit.name, circuitId: circuit.id, theme: theme.name, themeId: theme.id,
     standings, placement, purse, reknown, scandal, reward, entryFee: fee,
-    playerName, playerScore, breakdown, beaten,
+    playerName, playerScore, breakdown, beaten, cardsEntered: correspondence.length,
   };
   advanceShow(state, config, 1);
   plant.lure = false;
