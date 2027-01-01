@@ -10,6 +10,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildScene, sceneSignature } from './closeup3d.js';
 import { environmentTexture, faceSceneToGroup, disposeGroup, glowTexture, softDiscTexture } from './three-fx.js';
+import { toolSpecs, toolActionFor, createToolModel, createDeskGroup } from './closeup-tools.js';
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOut = (t) => 1 - Math.pow(1 - clamp01(t), 3);
@@ -77,6 +78,14 @@ export class ThreeCloseupRenderer {
     this.modelGroup = null;
     this.scene = null; this.lastSig = ''; this.bedIndex = -1;
 
+    // Tool-desk mode: a world-fixed walnut workbench, bottle row and hand tools.
+    this.toolMode = true; this.selectedTool = null; this.toolModels = new Map(); this.toolLayer = new THREE.Group(); this.three.add(this.toolLayer);
+    this.pointerIn = false; this.pointerX = 0; this.pointerY = 0; this.heldAnim = null;
+    this.deskGroup = createDeskGroup(); this.three.add(this.deskGroup);
+    // held tools float in camera space at the pointer, lit by a small warm hand-light
+    const handLight = new THREE.PointLight(0xffe2b4, 2.6, 3.2, 1.8); handLight.position.set(0.35, 0.45, 0.25); this.camera.add(handLight);
+    this.three.add(this.camera);
+
     // floor: contact shadow + engraved brass ring (not rotated)
     const shadowMat = new THREE.MeshBasicMaterial({ map: softDiscTexture(), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 4.2), shadowMat);
@@ -95,7 +104,7 @@ export class ThreeCloseupRenderer {
     this.composer.addPass(new OutputPass());
 
     // pointer state shared with ui.js
-    this.yaw = 0; this.targetYaw = 0; this.pitch = 0.12; this.targetPitch = 0.12;
+    this.yaw = 0; this.targetYaw = 0; this.pitch = 0.18; this.targetPitch = 0.18;
     this.openAt = performance.now(); this.closingAt = null;
     this.reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.projectedHotspots = []; this.hoverId = null; this.cssW = 1; this.cssH = 1;
@@ -105,16 +114,69 @@ export class ThreeCloseupRenderer {
   }
 
   get hotspots() { return this.scene ? this.scene.hotspots : []; }
-  resetView() { this.targetYaw = 0; this.targetPitch = 0.12; }
+  resetView() { this.targetYaw = 0; this.targetPitch = 0.18; }
   startClosing() { if (!this.closingAt) this.closingAt = performance.now(); }
+
+  // The tool-first hotspot set: desk tools (world-fixed) + targets on the
+  // plant/pot/pests (which turn with the plant). Replaces the direct-action
+  // hotspots from the procedural builder for this renderer only.
+  _buildHotspots(state, bedIndex, sc) {
+    const cfg = this.config, p = state.beds[bedIndex] && state.beds[bedIndex].plant; if (!p) return [];
+    const specs = toolSpecs(state, cfg, bedIndex), out = [];
+    for (const t of specs) {
+      out.push({ id: `tool:${t.id}`, kind: 'tool', toolId: t.id, itemId: t.itemId, label: t.name, where: 'On the desk — click to pick up', enabled: t.enabled, reason: t.reason, anchor: t.anchor, r: t.r, priority: 12, frame: 'world', tool: t });
+    }
+    const h = clamp01(p.growth / 100), size = 0.62 + 0.48 * Math.pow(h, 0.8);
+    const baseY = 1.13;
+    if (p.dead) {
+      out.push({ id: 'target:husk', kind: 'target', target: 'husk', baseLabel: 'The dead husk', label: 'The dead husk', where: 'Pick up a tool from the desk first', enabled: false, priority: 10, anchor: [0, baseY + 0.85 * Math.max(0.55, size), 0.12], r: 0.8 * Math.max(0.55, size) + 0.1, frame: 'model' });
+      return out;
+    }
+    const target = (suffix, obj) => out.push({ kind: 'target', where: 'Pick up a tool from the desk first', enabled: false, ...obj, id: `target:${suffix}` });
+    target('pot', { target: 'pot', baseLabel: 'The pot and soil', label: 'The pot and soil', priority: 2, anchor: [0, 0.74, 0.95], r: 0.66, frame: 'model' });
+    target('plant', { target: 'plant', baseLabel: 'The leaves', label: 'The leaves', priority: 3, anchor: [0, baseY + 1.05 * size, 0.2 * size], r: 0.56 * size + 0.22, frame: 'model' });
+    const bloomY = baseY + (p.growth + 1e-9 >= 100 ? 2.24 : p.growth >= 60 ? 1.82 : 1.5) * size;
+    target('bloom', { target: 'bloom', baseLabel: p.growth + 1e-9 >= 100 ? 'The blooms' : 'The growing tips', label: p.growth + 1e-9 >= 100 ? 'The blooms' : 'The growing tips', priority: 4, anchor: [0, bloomY, 0.08], r: 0.42 * size + 0.18, frame: 'model' });
+    const anchorsBase = [[0.46, baseY + 1.06 * size, 0.4], [-0.43, baseY + 0.94 * size, 0.42], [0.08, baseY + 1.44 * size, 0.36], [-0.12, baseY + 0.68 * size, 0.46]];
+    (p.pests || []).filter((x) => x.count > 0).forEach((pe, idx) => {
+      const def = cfg.pests.list[pe.pestId], a = anchorsBase[idx % 4], label = `${def.name} cluster`;
+      target(`pest:${pe.pestId}`, { target: 'pest', pestId: pe.pestId, baseLabel: label, label, priority: 8, anchor: [a[0], a[1] + 0.02, a[2] + 0.08], r: 0.24 * Math.max(0.8, size) + 0.06, frame: 'model' });
+    });
+    return out;
+  }
+
+  _rebuildToolModels(toolHotspots) {
+    for (const m of this.toolModels.values()) {
+      this.toolLayer.remove(m.desk); disposeGroup(m.desk);
+      if (m.held.parent) m.held.parent.remove(m.held); disposeGroup(m.held);
+    }
+    this.toolModels.clear();
+    for (const hs of toolHotspots) {
+      const spec = hs.tool, pos = hs.anchor;
+      const desk = createToolModel(spec, this.config);
+      desk.position.set(pos[0], 0.0, pos[2]); desk.rotation.y = spec.rot || 0; desk.scale.setScalar(spec.scale || 1);
+      this.toolLayer.add(desk);
+      const inner = createToolModel(spec, this.config); inner.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(inner); const ctr = box.getCenter(new THREE.Vector3()); inner.position.sub(ctr);
+      const wrap = new THREE.Group(); wrap.add(inner); wrap.visible = false; wrap.userData.baseScale = spec.kind === 'item' ? 0.28 : 0.25;
+      wrap.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+      this.camera.add(wrap);
+      this.toolModels.set(spec.id, { desk, held: wrap, spec });
+    }
+  }
+
+  triggerHeld(kind) { this.heldAnim = { kind, start: performance.now(), dur: kind === 'net' ? 540 : 430 }; }
 
   ensure(state, bedIndex) {
     const sig = sceneSignature(state, this.config, bedIndex);
     if (sig !== this.lastSig || !this.scene || this.bedIndex !== bedIndex) {
-      const sc = buildScene(state, this.config, bedIndex);
+      const sc = buildScene(state, this.config, bedIndex, { noProps: true });
       this.scene = sc; this.lastSig = sig; this.bedIndex = bedIndex;
+      sc.hotspots = this._buildHotspots(state, bedIndex, sc);
       if (this.modelGroup) { this.root.remove(this.modelGroup); disposeGroup(this.modelGroup); this.modelGroup = null; }
       if (sc.faces.length) { this.modelGroup = faceSceneToGroup(sc, { cast: true, receive: true }); this.root.add(this.modelGroup); }
+      this._rebuildToolModels(sc.hotspots.filter((h) => h.kind === 'tool'));
+      if (this.selectedTool && !sc.hotspots.some((h) => h.kind === 'tool' && h.toolId === this.selectedTool)) this.selectedTool = null;
     }
     return this.scene;
   }
@@ -211,11 +273,12 @@ export class ThreeCloseupRenderer {
     if (!sc.faces.length) return;
     this.root.rotation.y = this.yaw;
 
-    // camera: object-per-turn on root, camera raised by pitch
+    // camera: object-per-turn on root, camera raised by pitch. The distance is
+    // pulled back a little more than before so the whole tool desk is in view.
     const openT = this.reduced ? 1 : easeOut(clamp01((now - this.openAt) / 680));
-    const finalDist = (5.45 + clamp01((sc.topY - 1.3) * 0.45) * 1.55) * 1.24;
-    let dist = THREE.MathUtils.lerp(13.2, finalDist, openT);
-    if (closing) { const ct = clamp01((now - this.closingAt) / (this.reduced ? 40 : 390)); dist = THREE.MathUtils.lerp(finalDist, 13.2, smooth(ct)); }
+    const finalDist = (5.45 + clamp01((sc.topY - 1.3) * 0.45) * 1.55) * 1.36;
+    let dist = THREE.MathUtils.lerp(14.2, finalDist, openT);
+    if (closing) { const ct = clamp01((now - this.closingAt) / (this.reduced ? 40 : 390)); dist = THREE.MathUtils.lerp(finalDist, 14.2, smooth(ct)); }
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     this.camera.position.set(0, sc.centerY + sp * dist, cp * dist);
     this.camera.lookAt(0, sc.centerY, 0);
@@ -225,16 +288,54 @@ export class ThreeCloseupRenderer {
 
     // project anchors & radii to CSS pixels with the live camera
     const w = this.cssW, h = this.cssH, focalPx = (h / 2) / Math.tan((this.camera.fov * Math.PI) / 360);
-    const projected = [];
+    const projected = [], selected = this.selectedTool || null;
     for (const hs of sc.hotspots) {
-      const v = this._tmp.set(hs.anchor[0], hs.anchor[1], hs.anchor[2]).applyAxisAngle(Y_AXIS, this.yaw).clone();
-      const d = v.distanceTo(this.camera.position);
-      v.project(this.camera);
-      if (v.z < -1 || v.z > 1) continue;
-      projected.push({ id: hs.id, kind: hs.kind, itemId: hs.itemId, pestId: hs.pestId, label: hs.label, where: hs.where, enabled: hs.enabled, reason: hs.reason || '', priority: hs.priority, x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h, px: Math.max(14, (hs.r * focalPx) / Math.max(1, d)) });
+      if (hs.kind === 'tool' && hs.toolId === selected) continue; // the held tool is no longer on the desk
+      const v = this._tmp.set(hs.anchor[0], hs.anchor[1], hs.anchor[2]);
+      if (hs.frame !== 'world') v.applyAxisAngle(Y_AXIS, this.yaw);
+      const vv = v.clone(), d = vv.distanceTo(this.camera.position);
+      vv.project(this.camera);
+      if (vv.z < -1 || vv.z > 1) continue;
+      let label = hs.label, where = hs.where, enabled = hs.enabled, reason = hs.reason || '';
+      if (hs.kind === 'target') {
+        // A target only becomes an action when a compatible tool is in hand.
+        if (!selected) { label = hs.baseLabel; where = 'Pick up a tool from the desk first'; enabled = false; reason = 'Click a tool on the desk to pick it up first.'; }
+        else {
+          const toolHs = sc.hotspots.find((x) => x.kind === 'tool' && x.toolId === selected);
+          if (toolHs) {
+            const act = toolActionFor(toolHs.tool, hs, state, this.config, bedIndex);
+            if (act.ok) { label = act.label; where = `${hs.baseLabel} · ${toolHs.tool.name}`; enabled = true; reason = ''; }
+            else { label = hs.baseLabel; where = `${toolHs.tool.name} will not do here`; enabled = false; reason = act.reason || 'That tool will not work here.'; }
+          }
+        }
+      }
+      projected.push({ id: hs.id, kind: hs.kind, toolId: hs.toolId, itemId: hs.itemId, pestId: hs.pestId || null, target: hs.target || null, frame: hs.frame || 'model', anchor: hs.anchor, label, where, enabled, reason, priority: hs.priority, x: (vv.x * 0.5 + 0.5) * w, y: (-vv.y * 0.5 + 0.5) * h, px: Math.max(14, (hs.r * focalPx) / Math.max(1, d)) });
     }
     this.projectedHotspots = projected.sort((a, b) => b.priority - a.priority);
     this._updateHoverRing();
+
+    // the picked-up tool floats in hand beside the floating glove
+    const selModel = selected ? this.toolModels.get(selected) : null;
+    for (const [id, m] of this.toolModels) { m.desk.visible = !(selModel && id === selected); m.held.visible = false; }
+    if (selModel && this.pointerIn) {
+      const d = 2.25, halfH = Math.tan((this.camera.fov * Math.PI) / 360) * d, halfW = halfH * this.camera.aspect;
+      let x = ((this.pointerX / w) * 2 - 1) * halfW + 0.055, y = -((this.pointerY / h) * 2 - 1) * halfH - 0.085;
+      selModel.held.position.set(x, y, -d); selModel.held.visible = true;
+      let rx = 0.16, ry = -0.48, rz = 0.18, scale = selModel.held.userData.baseScale;
+      if (this.heldAnim) {
+        const tt = clamp01((now - this.heldAnim.start) / this.heldAnim.dur), wig = Math.sin(tt * Math.PI), kind = this.heldAnim.kind;
+        if (tt >= 1) this.heldAnim = null;
+        if (kind === 'water') { rz += wig * 0.68; rx += wig * 0.25; x += wig * 0.045; y -= wig * 0.02; }
+        else if (kind === 'mist') { rx -= wig * 0.4; scale *= 1 - 0.08 * Math.sin(tt * Math.PI * 3) * Math.sin(tt * Math.PI); }
+        else if (kind === 'cutting') { rz -= wig * 0.55; ry += wig * 0.32; }
+        else if (kind === 'seed') { rz -= wig * 0.6; x += wig * 0.03; }
+        else if (kind === 'net') { ry += wig * 1.35; rz += Math.sin(tt * Math.PI * 2) * 0.45; x += wig * 0.05; }
+        else if (kind === 'item') { rz += wig * 0.62; rx += wig * 0.32; x += wig * 0.035; }
+        else if (kind === 'clear') { rx += wig * 0.45; y -= wig * 0.045; }
+        selModel.held.position.set(x, y, -d);
+      }
+      selModel.held.rotation.set(rx, ry, rz); selModel.held.scale.setScalar(scale);
+    }
 
     this.composer.render();
   }

@@ -25,7 +25,7 @@ python -m http.server 8010
 | Where | Action |
 | --- | --- |
 | Glasshouse | Click a bay in the room (or a bay chip) to inspect it. Clicking a plant in the room opens its 3D close-up. |
-| 3D close-up | Click a living plant (or its dead husk) in the room, or **View in 3D** on the Specimen panel. Drag the model to rotate a little; click the pot to water, the leaves to mist, the brass snip for a cutting, the seed pod for seed, the bottles for cabinet items, a pest cluster to catch one, or the husk to clear it. **Back** or **Esc** zooms back out. |
+| 3D close-up | Click a living plant (or its dead husk) in the room, or **View in 3D** on the Specimen panel. A gloved **floating hand** is your pointer. Tools sit on the walnut desk: pick up the **watering can**, **mister**, **brass shears**, **seed pouch**, **pest net**, **husk trowel** (dead only) or a cabinet **bottle**, then click the pot, plant, blooms or a pest cluster to use it. Click empty space to put a tool down. Drag the plant to turn it, and use **Back** or **Esc** to zoom back out. |
 | Instruments | **Brass lens** (leaf, stem, soil surface), **Hygrometer** (soil moisture), **Tell-tale dial** (bed warmth). Readings cost nothing; none explains itself. |
 | Interventions | **Water**, **Mist**, **Stoke** — two per day, shared across the glasshouse. **End the day** resolves the night, the weather and everything you did not see. |
 | Specimen card | Plant seed or cuttings in an empty bay; take cuttings; collect seed (Rank 7+); use tonics, serums, traps and lures; catch pests with a timing bar (Space or **Strike**). |
@@ -44,7 +44,7 @@ python -m http.server 8010
 - **M4 - pests and weather.** Full weather set (Heatwave, Frost, Storm, Fog, Smog, Gale), gale pollen drift between neighbouring bays, pest arrival driven by weather and plant weakness, timing-bar capture (live capture keeps parts intact; killing yields scraps), six materials, eight recipes, five-entry Pest Codex, four tools. Species hazards are mechanical: a mature **Sopor Lily** can haze you into losing an intervention until you take Smelling Salts; a mature **Snaresnap** takes a cutting, bites the apprentice (two nights off routine watering) or leaves your hand bandaged for a day; a mature **Gravid Pod** self-sows into empty unwarded bays.
 - **M5 - the underworld.** Illegal flora from the Fence, Heat with inspector warning, shakedown and raid thresholds, Reknown bribes, Favour at odds with Reknown and spendable at the Fence on two favours (Heat-cooling quiet word, black-packet illegal seed), Cellar and Decoy beds, Broken Orchid corruption, Emberfern scorch-shedding.
 - **M6 - presentation.** A real-time **Three.js r188 WebGL** conservatory diorama (with the painted Canvas 2D room kept as an automatic fallback): an iron-and-glass apse with arched tracery and finial, a breathing sky for every weather, a tiled and brass-inlaid reflective floor, real 3D planters holding the procedural plant models, a riveted boiler with a live pressure gauge, firebox glow and brass pipes, pendant gas lamps with additive glow halos, drifting dust, rain, snow and storm lightning. PBR materials, a generated environment map, soft shadows, ACES tone mapping and UnrealBloom give it the Victorian steampunk mood. Previews: `docs/room-3d.png`; design notes in `DESIGN.md` ?18.
-- **3D plant close-up.** Clicking a plant in the room (or **View in 3D**) zooms smoothly into a **Three.js WebGL** close-up of that plant and its pot, with PBR lighting, soft shadows, bloom, emissive petals, rotating 3D models for all twelve species, and a Canvas 2D software-3D fallback if WebGL is unavailable. Growth stage, health, wet/dry soil and full bloom come from the existing state. Drag to rotate a little. Every plant action from the Specimen panel is done by clicking the 3D pot, leaves, pests or brass tools/bottles, and each calls the existing rule function so results are identical. Back or Esc zooms smoothly back out. Screenshot: `docs/closeup.png`; notes in `DESIGN.md` ?17.
+- **3D plant close-up with a tool desk and floating hand.** Clicking a plant in the room (or **View in 3D**) zooms smoothly into a **Three.js WebGL** close-up of that plant and its pot on a walnut workbench, with PBR lighting, soft shadows, bloom, emissive petals, rotating 3D models for all twelve species, and a Canvas 2D software-3D fallback if WebGL is unavailable. Growth stage, health, wet/dry soil and full bloom come from the existing state. A gloved **floating hand** follows your mouse in place of the cursor: click a tool on the desk to pick it up (the real 3D tool lifts into your hand), then click the pot or plant to use it. Watering can = water, mister = mist, brass shears = take cutting, seed pouch = collect seed, pest net = catch one (the net returns to the desk while the existing capture bar opens), cabinet bottles/trap card = use that item, husk trowel = clear a dead plant. Every tool calls the same `rules.js` function as the Specimen buttons, so results are identical. A held-tool bar names what is in hand; click empty air to put it down. Drag rotates only the plant/pot (the desk and tools stay put). Back or Esc zooms smoothly back out. Screenshots: `docs/closeup.png` and `docs/closeup-tools.png`; notes in `DESIGN.md` §17.
 - **The Ladder.** Insight from three channels (Cultivation, Market, Workshop), ten ranks from Fenhand to Greenwright, decaying repeat awards, Learned-species trickle, rescue and first-bloom awards, commissions, propagation, the annexe and a routine-care apprentice. Keeper relationships now have four real tiers (Cool, Known, Trusted, Confidant): each new tier pays 100 Workshop Insight once, brings a 5/10/15% discount, and adds 1/1/2 stock to every item at restock.
 - **The Post (async multiplayer).** Seeded tenancies with portable codes and invitation links, a deterministic Weekly Tenancy, checksum-protected result cards, a local side-by-side board, and correspondence Show Cards that are re-scored under the host's theme and compete as extra rivals. Zero backend; details and honest limits in `MULTIPLAYER_OPTIONS.md`.
 
@@ -52,14 +52,15 @@ python -m http.server 8010
 
 ```powershell
 npm test
-# or: node --test tests/rules.test.mjs tests/share.test.mjs tests/mechanics.test.mjs
+# or: node --test tests/rules.test.mjs tests/share.test.mjs tests/mechanics.test.mjs tests/tools.test.mjs
 ```
 
-47 Node tests under Node (no dependencies).
+51 Node tests under Node (no dependencies).
 
 - **31 rule tests** in `tests/rules.test.mjs`: ambiguity of symptoms, lens reveal rules, recovery by correct treatment and worsening by wrong treatment for each cause, permanent death, action limits, boiler and coal, weather onset and forecast, heatwave pressure, XP decay and rank thresholds, market and glut, illegal sales, shop gating and stock, beds by rank, grafting, implants, pest capture and crafting, propagation, shows and scandals, black market thresholds and hiding, Fence gating, pressure budget, patron commissions, gale drift and Ward sealing, save round-trip, and an end-to-end rescue of the starting orchid.
 - **11 async multiplayer tests** in `tests/share.test.mjs`: tenancy-code round-trip, typo and rules-mismatch refusal, weekly seed boundaries, seeded determinism, same-actions replay, result-card round-trip and tamper refusal, board ordering, Show Card round-trip and local scoring, claim clamping, cards as extra rivals without touching rival arcs, and old-save migration.
 - **5 later-mechanics tests** in `tests/mechanics.test.mjs`: Sopor Lily haze cost and Smelling Salts cure (plus chance 0, too-young Lily, and the minimum-intervention floor), all three Snaresnap hazards and recovery, Gravid Pod self-sowing caps and Ward-bed immunity, Favour spending without Reknown or coin effects, and keeper tiers (first-dealings award, promotion award, discount timing, restock stock bonus, trade-in regard and old-save boolean migration).
+- **4 tool-desk tests** in `tests/tools.test.mjs`: which tools appear on the desk and when they are dim (no pests for the net, too young for shears, seed pouch only when unlocked / in bloom, sticky trap only with pests, empty bottles leave the desk); tool-to-target compatibility and refusal messages; every tool action going through the same rules functions as the Specimen panel (water, mist, cutting, seed, tonic, sticky trap, net); and the dead-husk-only trowel clearing the bay.
 
 ## Project layout
 
@@ -76,14 +77,17 @@ src/share.js          async multiplayer codecs: tenancy codes, weekly seed, resu
 src/rules.js          pure simulation: a day, an action, a market, a show…
 src/render.js         Canvas 2D conservatory fallback renderer
 src/closeup3d.js      procedural species/pot models, hotspots and Canvas 2D close-up fallback
+src/tool-logic.js     pure tool-desk rules: which tools are available, tool-to-target mapping, action dispatch
+src/closeup-tools.js  procedural Three.js models for the desk, watering can, mister, shears, pouch, net, trowel, bottles
 src/three-fx.js       Three.js helpers: PBR face meshes, glow sprites, environment reflections
 src/three-render.js   Three.js WebGL room diorama: iron-and-glass apse, pots, boiler, weather, lamps
-src/closeup-three.js  Three.js WebGL close-up renderer with orbit drag, PBR lighting, bloom and FX
+src/closeup-three.js  Three.js WebGL close-up renderer with tool desk, floating-hand picking, drag, PBR lighting, bloom and FX
 vendor/three/         vendored Three.js r188 build, MIT licence and postprocessing/environment addons
 src/ui.js             views, instruments, modals, capture timing bar, The Post, 3D close-up overlay
 tests/rules.test.mjs  rule tests
 tests/share.test.mjs  async multiplayer tests
 tests/mechanics.test.mjs  species hazards, Favour spending and keeper tiers
+tests/tools.test.mjs  tool desk availability, target mapping and rule parity
 DESIGN.md             decisions, balance tables, where to change each number
 MULTIPLAYER_OPTIONS.md  async multiplayer: what shipped, what was left out and why
 ```

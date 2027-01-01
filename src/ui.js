@@ -7,6 +7,7 @@ import { ConservatoryRenderer } from './render.js';
 import { CloseupRenderer } from './closeup3d.js';
 import { ThreeRoomRenderer } from './three-render.js';
 import { ThreeCloseupRenderer } from './closeup-three.js';
+import { toolActionFor, performToolAction } from './closeup-tools.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -1055,7 +1056,7 @@ export class UI {
       bedIndex, closing: false,
       originX: clientX == null ? window.innerWidth / 2 : clientX,
       originY: clientY == null ? window.innerHeight / 2 : clientY,
-      flash: null, flashToken: 0,
+      flash: null, flashToken: 0, tool: null,
     };
     document.body.classList.add('closeup-open');
     this._renderCloseup(true);
@@ -1105,7 +1106,42 @@ export class UI {
               <canvas id="closeup-canvas" tabindex="0"></canvas>
               <div class="closeup-tip" id="closeup-tip" hidden></div>
               <div class="closeup-flash" id="closeup-flash" aria-live="polite"></div>
+              <div class="closeup-held" id="closeup-held" hidden></div>
               <div class="closeup-drag-note" aria-hidden="true">Drag to turn</div>
+              <div class="closeup-hand" id="closeup-hand" aria-hidden="true" hidden>
+                <svg viewBox="0 0 76 88" width="62" height="72">
+                  <defs>
+                    <linearGradient id="cuGlove" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff6e0"/><stop offset="0.55" stop-color="#ead8bb"/><stop offset="1" stop-color="#bfa176"/></linearGradient>
+                    <linearGradient id="cuCuff" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4d593"/><stop offset="0.5" stop-color="#c59b52"/><stop offset="1" stop-color="#6f5127"/></linearGradient>
+                    <filter id="cuHandShadow" x="-30%" y="-30%" width="170%" height="170%"><feDropShadow dx="0" dy="3" stdDeviation="2.6" flood-color="#000" flood-opacity="0.55"/></filter>
+                  </defs>
+                  <g class="pose pose-open" filter="url(#cuHandShadow)" stroke="#3a2b1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+                    <path d="M22 64 L25 81 Q38 87 52 80 L55 62 Z" fill="url(#cuCuff)"/>
+                    <path d="M25 73 Q38 79 52 73" fill="none" stroke="#6d4f27" stroke-width="1.3" opacity="0.7"/>
+                    <path d="M27 55 Q16 52 9 42 Q6 36 11 33 Q16 31 21 37 L31 47 Z" fill="url(#cuGlove)"/>
+                    <path d="M27 42 Q28 36 36 36 L52 37 Q58 39 57 48 L55 67 Q42 73 28 66 Z" fill="url(#cuGlove)"/>
+                    <path d="M31 43 L24 17 Q22 8 28 7 Q34 6 36 15 L40 40 Z" fill="url(#cuGlove)"/>
+                    <path d="M39 41 L37 10 Q36 2 42 2 Q48 2 48 11 L49 40 Z" fill="url(#cuGlove)"/>
+                    <path d="M48 41 L51 15 Q52 8 57 9 Q62 10 60 19 L57 44 Z" fill="url(#cuGlove)"/>
+                    <path d="M55 46 L61 27 Q63 21 68 23 Q72 25 69 33 L62 53 Q59 57 55 54 Z" fill="url(#cuGlove)"/>
+                    <path d="M22 64 Q38 70 55 62 L56 70 Q38 78 23 72 Z" fill="url(#cuCuff)"/>
+                    <circle cx="30" cy="73" r="1.8" fill="#ffe1a0" stroke="#6b4d25" stroke-width="1"/><circle cx="46" cy="73" r="1.8" fill="#ffe1a0" stroke="#6b4d25" stroke-width="1"/>
+                  </g>
+                  <g class="pose pose-hold" filter="url(#cuHandShadow)" stroke="#3a2b1e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+                    <path d="M10 59 Q32 47 66 22" fill="none" stroke="#5c3f1d" stroke-width="8" stroke-linecap="round"/>
+                    <path d="M10 59 Q32 47 66 22" fill="none" stroke="url(#cuCuff)" stroke-width="5.5" stroke-linecap="round"/>
+                    <path d="M26 52 Q15 50 9 40 Q6 33 12 31 Q18 30 22 37 L32 45 Z" fill="url(#cuGlove)"/>
+                    <path d="M27 39 Q29 32 38 33 L53 36 Q60 41 58 51 L54 66 Q42 73 28 66 Z" fill="url(#cuGlove)"/>
+                    <path d="M31 39 Q27 33 32 29 Q37 26 41 32 L44 41 Z" fill="url(#cuGlove)"/>
+                    <path d="M39 39 Q36 32 42 29 Q48 27 51 34 L52 42 Z" fill="url(#cuGlove)"/>
+                    <path d="M48 40 Q46 34 52 32 Q57 31 59 38 L58 47 Z" fill="url(#cuGlove)"/>
+                    <path d="M55 44 Q55 38 61 38 Q66 39 65 46 L62 55 Q58 59 54 55 Z" fill="url(#cuGlove)"/>
+                    <path d="M22 64 L25 81 Q38 87 52 80 L55 62 Z" fill="url(#cuCuff)"/>
+                    <path d="M22 64 Q38 70 55 62 L56 70 Q38 78 23 72 Z" fill="url(#cuCuff)"/>
+                    <circle cx="30" cy="73" r="1.8" fill="#ffe1a0" stroke="#6b4d25" stroke-width="1"/><circle cx="46" cy="73" r="1.8" fill="#ffe1a0" stroke="#6b4d25" stroke-width="1"/>
+                  </g>
+                </svg>
+              </div>
             </div>
             <aside class="closeup-card" id="closeup-card" aria-label="Specimen information and available actions"></aside>
           </div>
@@ -1120,6 +1156,8 @@ export class UI {
       }
       if (!closeupRenderer) closeupRenderer = new CloseupRenderer(this._replaceCanvas(canvas), app.config);
       this.closeupRenderer = closeupRenderer;
+      const stage = document.getElementById('closeup-stage');
+      if (stage) stage.classList.toggle('tool-mode', !!this.closeupRenderer.toolMode);
       backdrop = root.querySelector('.closeup-backdrop');
       void backdrop.offsetWidth; // start the zoom transition from the clicked plant
       backdrop.classList.add('open');
@@ -1161,25 +1199,51 @@ export class UI {
       html += `<p class="note-line cu-mechanic">${esc(sp.mechanic)}${sp.illegal ? ' <span class="bad">Illegal to grow in daylight.</span>' : ''}</p>`;
       const pests = (p.pests || []).filter((x) => x.count > 0);
       if (pests.length) {
-        html += `<div class="cu-pests"><div class="cu-small-title">Pests upon it</div>${pests.map((pe) => `<div class="cu-pest-row"><span>${esc(cfg.pests.list[pe.pestId].name)} ×${pe.count}</span><small>Click its cluster on the plant to catch one</small></div>`).join('')}</div>`;
+        const pestHint = this.closeupRenderer && this.closeupRenderer.toolMode ? 'Pick up the net, then click its cluster' : 'Click its cluster on the plant to catch one';
+        html += `<div class="cu-pests"><div class="cu-small-title">Pests upon it</div>${pests.map((pe) => `<div class="cu-pest-row"><span>${esc(cfg.pests.list[pe.pestId].name)} ×${pe.count}</span><small>${pestHint}</small></div>`).join('')}</div>`;
       }
     } else {
       html += `<p class="note-line cu-mechanic">Only the husk remains. The dead keep no remedies and will not recover.</p>`;
     }
     const hots = this.closeupRenderer ? this.closeupRenderer.ensure(s, bedIndex).hotspots : [];
-    html += `<div class="cu-actions-title">Here you can</div><ul class="cu-legend">${hots.map((h) => `<li class="${h.enabled ? '' : 'off'}"><span class="cu-hs-dot"></span><span class="cu-hs-text"><b>${esc(h.label)}</b><small>${esc(h.where)}${h.enabled ? '' : ` — ${esc(h.reason || 'unavailable')}`}</small></span></li>`).join('')}</ul>`;
-    html += `<p class="cu-footnote">Drag the model to turn it a little. ${p.dead ? 'Click the husk to clear it.' : `Click the pot, the leaves${hots.some((h) => h.kind === 'cutting') ? ', the brass snip' : ''}${hots.some((h) => h.kind === 'seed') ? ', the seed pod' : ''}${hots.some((h) => h.kind === 'item') ? ' and the bottles' : ''}${hots.some((h) => h.kind === 'pest') ? ' or the pests' : ''} to act.`} <b>Esc</b> or <b>Back</b> returns to the glasshouse.</p>`;
+    const toolMode = !!(this.closeupRenderer && this.closeupRenderer.toolMode);
+    if (toolMode) {
+      const tools = hots.filter((h) => h.kind === 'tool'), held = this.app.closeup ? this.app.closeup.tool : null;
+      const heldTool = held ? tools.find((t) => t.toolId === held) : null;
+      html += `<div class="cu-actions-title">${heldTool ? `In your hand — ${esc(heldTool.label)}` : 'Tools on the desk'}</div><ul class="cu-legend cu-tools">${tools.map((t) => `<li class="${t.enabled ? '' : 'off'}${held === t.toolId ? ' held' : ''}"><span class="cu-hs-dot"></span><span class="cu-hs-text"><b>${esc(t.label)}</b><small>${esc(t.tool ? t.tool.label : t.where)}${t.enabled ? '' : ` — ${esc(t.reason || 'Not available now')}`}</small></span>${held === t.toolId ? '<span class="chip gold">In hand</span>' : ''}</li>`).join('')}</ul>`;
+      html += `<p class="cu-footnote">Move the <b>floating hand</b> to a tool on the desk and click to pick it up, then ${p.dead ? 'click the husk to clear it.' : `click the pot or plant${(p.pests || []).some((x) => x.count > 0) ? ' or a pest cluster' : ''} to use it.`} Click empty space to put a tool down; drag to turn the plant. <b>Esc</b> or <b>Back</b> returns to the glasshouse.</p>`;
+    } else {
+      html += `<div class="cu-actions-title">Here you can</div><ul class="cu-legend">${hots.map((h) => `<li class="${h.enabled ? '' : 'off'}"><span class="cu-hs-dot"></span><span class="cu-hs-text"><b>${esc(h.label)}</b><small>${esc(h.where)}${h.enabled ? '' : ` — ${esc(h.reason || 'unavailable')}`}</small></span></li>`).join('')}</ul>`;
+      html += `<p class="cu-footnote">Drag the model to turn it a little. ${p.dead ? 'Click the husk to clear it.' : `Click the pot, the leaves${hots.some((h) => h.kind === 'cutting') ? ', the brass snip' : ''}${hots.some((h) => h.kind === 'seed') ? ', the seed pod' : ''}${hots.some((h) => h.kind === 'item') ? ' and the bottles' : ''}${hots.some((h) => h.kind === 'pest') ? ' or the pests' : ''} to act.`} <b>Esc</b> or <b>Back</b> returns to the glasshouse.</p>`;
+    }
     return html;
   }
 
   _updateCloseupContent(p, bedIndex) {
     const app = this.app, cfg = app.config, s = app.state, bed = s.beds[bedIndex], name = R.plantDisplay(p, cfg), bt = R.bedTypeOf(cfg, bed);
+    const r = this.closeupRenderer, toolMode = !!(r && r.toolMode);
+    if (toolMode) {
+      // Drop a held tool if the latest state change removed it (an empty bottle, a cleared husk) and tell the renderer which tool is in hand.
+      r.ensure(s, bedIndex);
+      if (app.closeup.tool && !r.hotspots.some((h) => h.kind === 'tool' && h.toolId === app.closeup.tool)) app.closeup.tool = null;
+      r.selectedTool = app.closeup.tool || null;
+    }
     const title = document.getElementById('closeup-title'); if (title) title.textContent = name;
-    const sub = document.getElementById('closeup-sub'); if (sub) sub.textContent = `${bt.name} · ${R.bedName(s, bedIndex)}`;
-    const day = document.getElementById('closeup-day'); if (day) day.textContent = `Day ${s.day} · ${R.weatherNow(s, cfg).label} · ${R.actionsLeft(s, cfg)} of ${R.dayCapacity(s, cfg)} interventions left`;
+    const sub = document.getElementById('closeup-sub'); if (sub) sub.textContent = bt.name + ' \u00b7 ' + R.bedName(s, bedIndex);
+    const day = document.getElementById('closeup-day'); if (day) day.textContent = 'Day ' + s.day + ' \u00b7 ' + R.weatherNow(s, cfg).label + ' \u00b7 ' + R.actionsLeft(s, cfg) + ' of ' + R.dayCapacity(s, cfg) + ' interventions left';
     const card = document.getElementById('closeup-card'); if (card) card.innerHTML = this._closeupInfoHtml(p, bedIndex);
+    const heldHs = toolMode && app.closeup.tool && r ? r.hotspots.find((h) => h.kind === 'tool' && h.toolId === app.closeup.tool) : null;
+    const held = document.getElementById('closeup-held');
+    if (held) {
+      if (heldHs) {
+        held.hidden = false;
+        const heldNote = heldHs.enabled ? '' : (/strength is spent/.test(heldHs.reason || '') ? ' \u00b7 day' + String.fromCharCode(8217) + 's strength spent' : ' \u00b7 ' + esc(heldHs.reason || 'unavailable'));
+        held.innerHTML = '<span class="held-kicker">In hand</span><b>' + esc(heldHs.label) + '</b><span>' + esc(heldHs.tool.label) + heldNote + ' \u00b7 click empty air to put down</span>';
+      } else held.hidden = true;
+    }
+    const hand = document.getElementById('closeup-hand'); if (hand) hand.classList.toggle('holding', !!heldHs);
     const canvas = document.getElementById('closeup-canvas');
-    if (canvas) canvas.setAttribute('aria-label', `3D close-up of ${name} and its pot. Drag to rotate. ${p.dead ? 'Click the husk to clear it.' : 'Click the pot to water, the leaves to mist, and the brass tools or bottles to act.'} Back or Escape returns to the glasshouse.`);
+    if (canvas) canvas.setAttribute('aria-label', toolMode ? '3D close-up of ' + name + ' and its pot on a tool desk. Move the floating hand to pick up a tool, then click the pot, plant or pests to use it. Click empty air to put the tool down; drag to rotate; Back or Escape returns to the glasshouse.' : '3D close-up of ' + name + ' and its pot. Drag to rotate. ' + (p.dead ? 'Click the husk to clear it.' : 'Click the pot to water, the leaves to mist, and the brass tools or bottles to act.') + ' Back or Escape returns to the glasshouse.');
     this._paintCloseupFlash();
   }
 
@@ -1203,22 +1267,35 @@ export class UI {
 
   _hideCloseupTip() { const tip = document.getElementById('closeup-tip'); if (tip) tip.hidden = true; }
 
+  _updateFloatingHand(e) {
+    const app = this.app, r = this.closeupRenderer, hand = document.getElementById('closeup-hand'), stage = document.getElementById('closeup-stage');
+    if (!hand || !stage) return;
+    const onCanvas = !!(e && e.target && e.target.id === 'closeup-canvas');
+    if (!r || !r.toolMode || (!onCanvas && !this._closeupDrag)) { hand.hidden = true; if (r) r.pointerIn = false; return; }
+    const sr = stage.getBoundingClientRect(), x = e.clientX - sr.left, y = e.clientY - sr.top;
+    hand.hidden = false;
+    hand.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0)';
+    hand.classList.toggle('holding', !!(app.closeup && app.closeup.tool));
+    hand.classList.toggle('grabbing', !!this._closeupDrag);
+    r.pointerX = x; r.pointerY = y; r.pointerIn = true;
+  }
+
   _closeupHover(e) {
     const app = this.app, r = this.closeupRenderer; if (!app.closeup || app.closeup.closing || !r) return;
     const hs = r.pick(e.clientX, e.clientY);
     r.hoverId = hs ? hs.id : null;
-    if (e.target && e.target.id === 'closeup-canvas') e.target.style.cursor = hs ? (hs.enabled ? 'pointer' : 'not-allowed') : 'grab';
+    if (e.target && e.target.id === 'closeup-canvas') e.target.style.cursor = r.toolMode ? 'none' : (hs ? (hs.enabled ? 'pointer' : 'not-allowed') : 'grab');
     const tip = document.getElementById('closeup-tip'); if (!tip) return;
     if (!hs) { tip.hidden = true; return; }
-    tip.hidden = false; tip.className = `closeup-tip${hs.enabled ? '' : ' off'}`;
-    tip.innerHTML = `<span class="tip-where">${esc(hs.where)}</span><b>${esc(hs.label)}</b>${hs.enabled ? '' : `<small>${esc(hs.reason || 'Not available now')}</small>`}`;
+    tip.hidden = false; tip.className = 'closeup-tip' + (hs.enabled ? '' : ' off');
+    tip.innerHTML = '<span class="tip-where">' + esc(hs.where) + '</span><b>' + esc(hs.label) + '</b>' + (hs.enabled ? '' : '<small>' + esc(hs.reason || 'Not available now') + '</small>');
     const anchor = r.projectedHotspots.find((h) => h.id === hs.id), stage = document.getElementById('closeup-stage');
     if (anchor && stage) {
       const sr = stage.getBoundingClientRect(), tw = tip.offsetWidth || 210, th = tip.offsetHeight || 58;
-      let left = anchor.x + 16, top = anchor.y - 18;
-      if (left + tw > sr.width - 8) left = anchor.x - tw - 16;
+      let left = anchor.x + 20, top = anchor.y - 28;
+      if (left + tw > sr.width - 8) left = anchor.x - tw - 20;
       if (left < 8) left = 8; if (top < 8) top = 8; if (top + th > sr.height - 8) top = sr.height - th - 8;
-      tip.style.left = `${left}px`; tip.style.top = `${top}px`;
+      tip.style.left = left + 'px'; tip.style.top = top + 'px';
     }
   }
 
@@ -1228,8 +1305,10 @@ export class UI {
     this._closeupDrag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, yaw0: r.targetYaw, pitch0: r.targetPitch, moved: false };
     r.hoverId = null; this._hideCloseupTip();
     try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
-    e.target.style.cursor = 'grabbing';
+    if (!r.toolMode) e.target.style.cursor = 'grabbing';
     if (e.target.focus) { try { e.target.focus({ preventScroll: true }); } catch (err) { /* ignore */ } }
+    this._updateFloatingHand(e);
+    const hand = document.getElementById('closeup-hand'); if (hand) hand.classList.add('pressing');
     e.preventDefault();
   }
 
@@ -1242,13 +1321,14 @@ export class UI {
       if (!drag.moved && Math.hypot(dx, dy) > 4) drag.moved = true;
       if (drag.moved) {
         r.targetYaw = Math.max(-0.82, Math.min(0.82, drag.yaw0 + dx * 0.0062));
-        r.targetPitch = Math.max(-0.02, Math.min(0.28, drag.pitch0 + dy * 0.003));
+        r.targetPitch = Math.max(0.04, Math.min(0.34, drag.pitch0 + dy * 0.003));
         this._hideCloseupTip();
       }
+      this._updateFloatingHand(e);
       return;
     }
-    if (e.target && e.target.id === 'closeup-canvas') this._closeupHover(e);
-    else if (r.hoverId) { r.hoverId = null; this._hideCloseupTip(); }
+    if (e.target && e.target.id === 'closeup-canvas') { this._updateFloatingHand(e); this._closeupHover(e); }
+    else { this._updateFloatingHand(null); if (r.hoverId) { r.hoverId = null; this._hideCloseupTip(); } }
   }
 
   _onCloseupPointerUp(e) {
@@ -1256,20 +1336,70 @@ export class UI {
     const drag = this._closeupDrag; if (!drag || drag.pointerId !== e.pointerId) return;
     this._closeupDrag = null;
     const canvas = document.getElementById('closeup-canvas');
-    if (canvas) { canvas.style.cursor = 'grab'; try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
+    if (canvas) { if (!r.toolMode) canvas.style.cursor = 'grab'; try { canvas.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
+    const hand = document.getElementById('closeup-hand'); if (hand) { hand.classList.remove('pressing', 'grabbing'); }
     if (!drag.moved && !app.closeup.closing) {
       const hs = r.pick(e.clientX, e.clientY);
-      if (hs) this._activateHotspot(hs); else this._closeupHover(e);
+      if (hs) this._activateHotspot(hs);
+      else if (r.toolMode && app.closeup.tool) {
+        app.closeup.tool = null; r.selectedTool = null; this._hideCloseupTip(); r.hoverId = null;
+        this._closeupFlash('Tool returned to the desk.', 'ok'); app.commit();
+      } else this._closeupHover(e);
     }
+    if (r && r.toolMode) this._updateFloatingHand(e);
   }
 
   _onCloseupCancel(e) {
-    const drag = this._closeupDrag; if (drag && drag.pointerId === e.pointerId) { this._closeupDrag = null; const c = document.getElementById('closeup-canvas'); if (c) c.style.cursor = 'grab'; }
+    const drag = this._closeupDrag; if (drag && drag.pointerId === e.pointerId) {
+      this._closeupDrag = null; const c = document.getElementById('closeup-canvas'); if (c && !(this.closeupRenderer && this.closeupRenderer.toolMode)) c.style.cursor = 'grab';
+      const hand = document.getElementById('closeup-hand'); if (hand) hand.classList.remove('pressing', 'grabbing');
+    }
   }
 
   _activateHotspot(hs) {
     const app = this.app, cfg = app.config, s = app.state; if (!app.closeup || app.closeup.closing) return;
     const i = app.closeup.bedIndex, p = s.beds[i] && s.beds[i].plant; if (!p) return;
+    const r = this.closeupRenderer;
+    // ---- tool-desk mode (Three.js close-up): pick up a tool, then use it on a target ----
+    if (r && r.toolMode && hs.kind === 'tool') {
+      const toolHs = r.toolModels && r.toolModels.get(hs.toolId);
+      const spec = toolHs ? toolHs.spec : null;
+      if (!spec) { this._closeupFlash('That tool is no longer on the desk.', 'warn'); return; }
+      if (!spec.enabled) { this._closeupFlash(spec.reason || 'That tool cannot be used just now.', 'warn'); return; }
+      app.closeup.tool = spec.id; r.selectedTool = spec.id; r.hoverId = null; this._hideCloseupTip();
+      this._closeupFlash(spec.name + ' in hand. Click the pot, plant or pests to use it; click empty air to put it down.', 'ok');
+      app.commit();
+      return;
+    }
+    if (r && r.toolMode && hs.kind === 'target') {
+      const toolId = app.closeup.tool;
+      if (!toolId) { this._closeupFlash('Pick up a tool from the desk first.', 'warn'); return; }
+      const sc = r.scene, toolHs = sc && sc.hotspots ? sc.hotspots.find((h) => h.kind === 'tool' && h.toolId === toolId) : null;
+      if (!toolHs) { app.closeup.tool = null; r.selectedTool = null; this._closeupFlash('That tool is back on the desk. Pick another up.', 'warn'); app.commit(); return; }
+      const act = toolActionFor(toolHs.tool, hs, s, cfg, i);
+      if (!act.ok) { this._closeupFlash(act.reason || 'That tool will not work there.', 'warn'); return; }
+      if (act.kind === 'net') {
+        const pe = (p.pests || []).find((x) => x.pestId === act.pestId && x.count > 0);
+        if (!pe) { this._closeupFlash('The pest is gone.', 'warn'); return; }
+        // the net goes back to the desk while the existing capture bar is open
+        app.closeup.tool = null; r.selectedTool = null; r.hoverId = null; this._hideCloseupTip();
+        app.capture = { bedIndex: i, pestId: act.pestId, lamp: false, startedAt: performance.now(), result: null, pos: 0 };
+        app.commit();
+        const btn = document.getElementById('capture-strike'); if (btn) btn.focus();
+        return;
+      }
+      const res = performToolAction(act, s, cfg, i);
+      const texts = { water: 'Watered to the root.', mist: 'A cool mist settles on the leaves.', cutting: 'Cutting taken.', seed: 'Seed collected.', item: toolHs.tool.name + ' used.', clear: 'The husk is cleared.' };
+      const fxType = act.kind === 'water' ? 'water' : act.kind === 'mist' ? 'mist' : act.kind === 'cutting' ? 'cut' : act.kind === 'clear' ? null : 'burst';
+      const fxAnchor = act.kind === 'water' ? [0, 1.0, 0.1] : (hs.anchor || [0, 1.5, 0.2]);
+      const fxColor = act.kind === 'water' ? [142, 206, 232] : act.kind === 'mist' ? [196, 232, 228] : act.kind === 'cutting' ? [244, 204, 128] : [238, 204, 132];
+      if (!res || !res.ok) { this._closeupFlash(res && res.message ? res.message : 'That cannot be done.', 'warn'); return; }
+      if (fxType && r.triggerFx) r.triggerFx(fxType, fxAnchor, fxColor);
+      if (r.triggerHeld) r.triggerHeld(act.kind);
+      this._closeupFlash(texts[act.kind] || res.message || 'Done.', 'ok');
+      app.commit();
+      return;
+    }
     if (!hs.enabled) { this._closeupFlash(hs.reason || 'That cannot be done just now.', 'warn'); return; }
     const finish = (res, okText, fxType, anchor, color) => {
       if (!res || !res.ok) { this._closeupFlash(res && res.message ? res.message : 'That cannot be done.', 'warn'); return; }
@@ -1277,14 +1407,15 @@ export class UI {
       this._closeupFlash(okText || res.message || 'Done.', 'ok');
       app.commit();
     };
+    // ---- direct-click mode (kept for the Canvas 2D fallback renderer) ----
     switch (hs.kind) {
       case 'water': finish(R.applyAction(s, cfg, 'water', i), 'Watered to the root.', 'water', [0, 1.0, 0.1], [142, 206, 232]); break;
       case 'mist': finish(R.applyAction(s, cfg, 'mist', i), 'A cool mist settles on the leaves.', 'mist', hs.anchor, [196, 232, 228]); break;
       case 'cutting': finish(R.takeCutting(s, cfg, i), 'Cutting taken.', 'cut', hs.anchor, [244, 204, 128]); break;
       case 'seed': finish(R.takeSeed(s, cfg, i), 'Seed collected.', 'burst', hs.anchor, [244, 218, 142]); break;
       case 'item': {
-        const def = cfg.items[hs.itemId]; const res = R.useItem(s, cfg, i, hs.itemId);
-        finish(res, res && res.ok ? `${def ? def.name : 'Item'} used.` : '', 'burst', hs.anchor, [238, 198, 132]); break;
+        const def = cfg.items[hs.itemId];
+        finish(R.useItem(s, cfg, i, hs.itemId), def ? def.name + ' used.' : '', 'burst', hs.anchor, [238, 198, 132]); break;
       }
       case 'pest': {
         if (R.actionsLeft(s, cfg) <= 0) { this._closeupFlash("The day's strength is spent. End the day and take your rest.", 'warn'); break; }

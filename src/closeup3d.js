@@ -865,7 +865,8 @@ export function buildScene(state, cfg, bi, opts = {}) {
   const builders = { orchid: (a, b) => buildOrchid(a, b, false), fractured: (a, b) => buildOrchid(a, b, true), fern: buildFern, lantern: buildLantern, mushroom: buildMushroom, vine: buildVine, lily: buildLily, trap: buildTrap, poppy: buildPoppy, pods: buildPods, bell: buildBell };
   const build = builders[sp.bloomStyle] || builders.orchid;
   s.topY = build(s, c);
-  if (!opts.room) { addProps(s, c); addPests(s, c); }
+  if (!opts.room && !opts.noProps) { addProps(s, c); addPests(s, c); }
+  else if (opts.noProps) addPests(s, c); // the Three tool-desk close-up draws its own tools and hotspots
   // Keep the plant clear of the camera even for wide, low species.
   s.topY = Math.max(s.topY, 1.75);
   s.centerY = 1.05 + (s.topY - 1.05) * 0.46 + 0.1;
