@@ -1,0 +1,585 @@
+{
+  "meta": {
+    "title": "The Glasshouse",
+    "subtitle": "A conservatory of glass, steam and quiet ruin",
+    "version": "1.0.0"
+  },
+  "save": { "key": "glasshouse.save.v1", "schema": 1 },
+  "day": {
+    "interventionsPerDay": 2,
+    "showIntervalDays": 14,
+    "firstShowDay": 12
+  },
+  "start": {
+    "coins": 20,
+    "reknown": 0,
+    "coal": 12,
+    "pressure": 52,
+    "valve": 2,
+    "cause": "any",
+    "causes": ["drought", "damp", "scorch"],
+    "severity": 24,
+    "vigour": 76,
+    "growth": 46,
+    "species": "glass_orchid",
+    "seeds": [
+      { "species": "glass_orchid", "qty": 1 },
+      { "species": "emberfern", "qty": 1 }
+    ],
+    "cuttings": []
+  },
+  "ranks": [
+    { "n": 1, "name": "Fenhand", "at": 0, "opens": "Two Glass Bays, the brass lens, hygrometer and tell-tale dial; watering, misting and stoking; the market stall and the village fête." },
+    { "n": 2, "name": "Seedkeeper", "at": 300, "opens": "The price board; rarer slips and cuttings at the Seedsman; cuttings trade." },
+    { "n": 3, "name": "Apprentice Cultivator", "at": 900, "opens": "Nutrients and superior tonics at the Apothecary; the Blacksmith opens his tool rack." },
+    { "n": 4, "name": "Journeyman Grower", "at": 1950, "opens": "The grafting bench; room for two more beds; the Cellar and its Fence." },
+    { "n": 5, "name": "Graftsmith", "at": 3900, "opens": "The steam pressure budget and bed valves; the workshop bench for crafting." },
+    { "n": 6, "name": "Hothouse Artisan", "at": 7200, "opens": "The county circuit; the Patron's Agent and her commissions." },
+    { "n": 7, "name": "Master Cultivator", "at": 12600, "opens": "Propagation: keep your own seed; the Fungal Bed, Ember Frame and Ward Bed." },
+    { "n": 8, "name": "Wardian Adept", "at": 21000, "opens": "The Wardian case: ship living plants for a premium; the Bog Tank and Arboreal Cage." },
+    { "n": 9, "name": "Curator", "at": 34000, "opens": "The annexe: four more bays and an apprentice for routine watering." },
+    { "n": 10, "name": "Greenwright", "at": 54000, "opens": "Deliberate hybridisation toward legendary specimens; the auction house." }
+  ],
+  "unlocks": {
+    "priceBoard": 2,
+    "nutrients": 3,
+    "tools": 3,
+    "graftworks": 3,
+    "grafting": 4,
+    "extraBeds": 4,
+    "blackMarket": 4,
+    "pressureBudget": 5,
+    "workshop": 5,
+    "county": 6,
+    "patron": 6,
+    "propagation": 7,
+    "fungalBed": 7,
+    "emberFrame": 7,
+    "wardBed": 7,
+    "wardian": 8,
+    "bogTank": 8,
+    "arboreal": 8,
+    "annexe": 9,
+    "apprentice": 9,
+    "legendary": 10,
+    "auction": 10
+  },
+  "insight": {
+    "channels": ["cultivation", "market", "workshop"],
+    "channelNames": { "cultivation": "Cultivation", "market": "Market", "workshop": "Workshop" },
+    "cultivation": {
+      "diagnosisCommon": 15,
+      "diagnosisObscure": 60,
+      "earlySeverityMax": 25,
+      "earlyMultiplier": 2,
+      "treatmentSuccess": 20,
+      "rescueBase": 80,
+      "rescuePerRiskDay": 20,
+      "riskVigour": 20,
+      "recoveryVigour": 45,
+      "firstBloom": 150,
+      "newSpecies": 200,
+      "learnedAfter": 3,
+      "learnedFactor": 0.1
+    },
+    "market": { "base": 20, "exponent": 2, "themeMultiplier": 1.5, "auctionMultiplier": 1.25, "wardianMultiplier": 1.6 },
+    "workshop": { "newStructure": 60, "newMerchantTier": 100, "codexDiscovery": 25, "newRecipe": 60, "firstCommission": 80, "firstGraft": 60, "firstShipment": 80 },
+    "decay": { "repeatedAwardFactor": 0.5, "minimumFactor": 0.1 }
+  },
+  "boiler": {
+    "initialPressure": 52,
+    "neutralPressure": 45,
+    "baseWarmth": 50,
+    "warmthPerPressurePoint": 0.32,
+    "warmthRelax": 0.5,
+    "pressureDecay": 4,
+    "budgetDemandDrain": 0.55,
+    "rustcapDrain": 1.6,
+    "coalMax": 36,
+    "stoke": { "pressureGain": 26, "warmth": 3, "humidity": -3, "coal": 1 },
+    "valves": {
+      "1": { "name": "Banked", "desc": "The fire sleeps. Less heat, less coal, slower decay.", "gain": 0.7, "decay": 0.65, "warmth": 0.75 },
+      "2": { "name": "Steady", "desc": "The house at its ordinary breath.", "gain": 1.0, "decay": 1.0, "warmth": 1.0 },
+      "3": { "name": "Roaring", "desc": "The fire races. More heat from each stoke, but it eats pressure.", "gain": 1.25, "decay": 1.35, "warmth": 1.3 }
+    }
+  },
+  "actions": {
+    "water": { "name": "Water", "desc": "Tip the watering can over the soil.", "moisture": 30, "humidity": 4, "warmth": -2, "verb": "You water the bed. The soil darkens." },
+    "mist": { "name": "Mist", "desc": "Draw the fine spray over leaves and air.", "humidity": 26, "warmth": -5, "moisture": 4, "verb": "You draw the spray across the bay. A cold mist hangs in the air." },
+    "stoke": { "name": "Stoke", "desc": "Feed the firebox a lump of coal.", "verb": "You shovel coal into the firebox. The pipes tick as they warm." }
+  },
+  "weather": {
+    "planLength": 3,
+    "types": {
+      "fair": {
+        "label": "Fair", "colour": "#c8a766", "skyTop": "#2e3b3f", "skyLow": "#b78f56",
+        "prose": "Thin sun through the glass; the house breathes at its ease.",
+        "onset": { "warmth": 0, "moisture": 0, "humidity": 0 },
+        "warmthHold": 0, "ambientHumidity": 52, "evaporation": 5, "boilerDrain": 4, "pestFactor": 1.0, "growthMul": 1.0, "weight": 34
+      },
+      "heatwave": {
+        "label": "Heatwave", "colour": "#d98a3d", "skyTop": "#5a2a14", "skyLow": "#f0b04a",
+        "prose": "The sun beats on the panes; the glass sweats, and so do you.",
+        "onset": { "warmth": 12, "moisture": -8, "humidity": -10 },
+        "warmthHold": 14, "ambientHumidity": 28, "evaporation": 11, "boilerDrain": 10, "pestFactor": 1.25, "growthMul": 1.0, "weight": 12
+      },
+      "frost": {
+        "label": "Frost", "colour": "#9fc3d8", "skyTop": "#1d2c3c", "skyLow": "#8fa9bd",
+        "prose": "Fern-frost blooms across the inside of the glass; the pipes tick and shrink.",
+        "onset": { "warmth": -14, "moisture": 2, "humidity": -4 },
+        "warmthHold": -12, "ambientHumidity": 40, "evaporation": 3, "boilerDrain": 9, "pestFactor": 0.5, "growthMul": 1.0, "weight": 12
+      },
+      "storm": {
+        "label": "Storm", "colour": "#7488a0", "skyTop": "#10151d", "skyLow": "#3c4a5c",
+        "prose": "Rain lashes the roof and the gutters overflow; thunder rattles the brass.",
+        "onset": { "warmth": -4, "moisture": 14, "humidity": 14 },
+        "warmthHold": -3, "ambientHumidity": 84, "evaporation": 1, "boilerDrain": 8, "pestFactor": 0.8, "growthMul": 1.0, "weight": 12
+      },
+      "fog": {
+        "label": "Fog", "colour": "#bcb59e", "skyTop": "#3e403c", "skyLow": "#a8a189",
+        "prose": "A yellow fog presses against the glass and stays there, listening.",
+        "onset": { "warmth": -2, "moisture": 4, "humidity": 12 },
+        "warmthHold": -2, "ambientHumidity": 88, "evaporation": 1, "boilerDrain": 5, "pestFactor": 1.5, "growthMul": 0.94, "weight": 12
+      },
+      "smog": {
+        "label": "Smog", "colour": "#a08860", "skyTop": "#2a241c", "skyLow": "#7d6a4a",
+        "prose": "Soot hangs in the air, sour and still; the lamps burn dim.",
+        "onset": { "warmth": 2, "moisture": 0, "humidity": 2 },
+        "warmthHold": 3, "ambientHumidity": 60, "evaporation": 3, "boilerDrain": 7, "pestFactor": 1.4, "growthMul": 0.85, "weight": 11
+      },
+      "gale": {
+        "label": "Gale", "colour": "#8ca7ac", "skyTop": "#1f2f35", "skyLow": "#6c878d",
+        "prose": "The wind throws itself against the roof; somewhere a pane sings.",
+        "onset": { "warmth": -5, "moisture": -4, "humidity": -8 },
+        "warmthHold": -4, "ambientHumidity": 38, "evaporation": 8, "boilerDrain": 7, "pestFactor": 1.1, "growthMul": 1.0, "gale": true, "weight": 10
+      }
+    }
+  },
+  "damage": {
+    "unwellDrain": 0.35,
+    "wearThreshold": 18,
+    "wearRate": 0.1,
+    "vigourRecovery": 2.0,
+    "perfumeNeighbourReduction": 0.45
+  },
+  "stages": [
+    { "id": "cutting", "name": "Cutting", "min": 0 },
+    { "id": "seedling", "name": "Seedling", "min": 8 },
+    { "id": "growing", "name": "Growing", "min": 25 },
+    { "id": "budding", "name": "Budding", "min": 60 },
+    { "id": "bloom", "name": "In bloom", "min": 100 }
+  ],
+  "glanceBands": [
+    { "max": 0, "text": "It holds its leaves open; a faint glassy sheen runs along the veins." },
+    { "max": 19, "text": "A few tips still curl; the stems stand a little firmer than before." },
+    { "max": 49, "text": "The leaves hang half-closed and dulled, as though listening to bad news." },
+    { "max": 74, "text": "The leaves are tightly curled and greying; the whole specimen leans away from the light." },
+    { "max": 100, "text": "It has drawn in on itself, brittle and dark; the glass of it is clouding." }
+  ],
+  "instrumentWords": {
+    "moisture": [ { "max": 20, "word": "Bone-dry" }, { "max": 34, "word": "Dry" }, { "max": 50, "word": "Damp" }, { "max": 68, "word": "Wet" }, { "max": 100, "word": "Sodden" } ],
+    "warmth": [ { "max": 36, "word": "Cold" }, { "max": 46, "word": "Cool" }, { "max": 56, "word": "Temperate" }, { "max": 68, "word": "Warm" }, { "max": 100, "word": "Hot" } ]
+  },
+  "afflictions": {
+    "drought": {
+      "label": "Parched root", "obscurity": "common", "treatment": "water", "progression": 0.55, "recovery": 7,
+      "onset": { "moisture": 20, "humidity": 48, "warmth": 56 },
+      "drivers": [ { "field": "moisture", "dir": "below", "from": "min", "weight": 1.0 }, { "field": "warmth", "dir": "above", "from": "max", "weight": 0.35 } ],
+      "lens": {
+        "sick": "Leaf edges are crisp and papery; the curl pulls inward, guarding the last of its water.",
+        "mending": "The crisp edges are softening; new leaves uncurl a fraction.",
+        "gone": "Leaves whole and glassy; no trace of the parching."
+      }
+    },
+    "damp": {
+      "label": "Root rot", "obscurity": "common", "treatment": "stoke", "progression": 0.5, "recovery": 6,
+      "onset": { "moisture": 86, "humidity": 80, "warmth": 58 },
+      "drivers": [ { "field": "moisture", "dir": "above", "from": "max", "weight": 1.0 }, { "field": "humidity", "dir": "above", "from": "max", "weight": 0.35 }, { "field": "warmth", "dir": "below", "from": "min", "weight": 0.3 } ],
+      "lens": {
+        "sick": "The foot of the stem is soft and blackened; a grey down creeps over the soil.",
+        "mending": "The blackened foot is firming; the down retreats to the soil's edge.",
+        "gone": "The stem stands firm and clean; the down has gone."
+      }
+    },
+    "scorch": {
+      "label": "Heat scorch", "obscurity": "common", "treatment": "mist", "progression": 0.6, "recovery": 7,
+      "onset": { "moisture": 48, "humidity": 26, "warmth": 82 },
+      "drivers": [ { "field": "warmth", "dir": "above", "from": "max", "weight": 1.0 }, { "field": "humidity", "dir": "below", "from": "min", "weight": 0.4 }, { "field": "moisture", "dir": "below", "from": "min", "weight": 0.25 } ],
+      "lens": {
+        "sick": "Pale bleached blotches mar the upper leaves; the margins are scorched brown.",
+        "mending": "The scorched margins are dry but no longer spreading; new growth is pale and clean.",
+        "gone": "No bleach, no scorch; the glass of the leaves is clear."
+      }
+    },
+    "chill": {
+      "label": "Cold canker", "obscurity": "obscure", "treatment": "stoke", "progression": 0.5, "recovery": 6,
+      "drivers": [ { "field": "warmth", "dir": "below", "from": "min", "weight": 1.0 }, { "field": "moisture", "dir": "above", "from": "max", "weight": 0.25 } ],
+      "lens": {
+        "sick": "The leaves hang limp and dull, with a bruised blue-black cast along the veins.",
+        "mending": "Colour is returning to the veins; the leaves lift a little.",
+        "gone": "The leaves are lifted and clear; the bruising has faded."
+      }
+    }
+  },
+  "species": {
+    "glass_orchid": {
+      "name": "Glass Orchid", "latin": "Orchis vitrea", "rarity": 3, "guidePrice": 28, "seedPrice": 18, "seedRank": 1, "growthPerDay": 6.0,
+      "comfort": { "moisture": [34, 66], "humidity": [48, 76], "warmth": [44, 64] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 55, "hardiness": 35, "bloomSize": 64, "colour": "Viridian", "scent": 38, "variegation": 18 },
+      "tags": ["glass", "pale", "fragile"], "illegal": false, "bloomStyle": "orchid",
+      "palette": { "leaf": "#7d9d8f", "bloom": "#bfe4e6", "accent": "#e9f6f4", "glow": "#a8e6ff" },
+      "pestSusceptibility": { "glass_midge": 1.5, "brass_aphid": 1.0 },
+      "mechanic": "Its glass cracks with every humidity swing."
+    },
+    "emberfern": {
+      "name": "Emberfern", "latin": "Filix ignis", "rarity": 2, "guidePrice": 20, "seedPrice": 10, "seedRank": 1, "growthPerDay": 6.8,
+      "comfort": { "moisture": [28, 58], "humidity": [30, 60], "warmth": [52, 76] },
+      "drift": { "warmThreshold": 60, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 70, "hardiness": 65, "bloomSize": 48, "colour": "Cinder", "scent": 20, "variegation": 30 },
+      "tags": ["ember", "fire", "soot"], "illegal": false, "bloomStyle": "fern",
+      "palette": { "leaf": "#8a5a35", "bloom": "#ff9a3d", "accent": "#ffd27a", "glow": "#ff7a2a" },
+      "pestSusceptibility": { "cinder_beetle": 1.5, "brass_aphid": 1.1 },
+      "shedsScorch": true,
+      "mechanic": "When parched or overheated it sheds scorch onto its neighbours."
+    },
+    "lantern_bloom": {
+      "name": "Lantern Bloom", "latin": "Lucerna pendula", "rarity": 4, "guidePrice": 38, "seedPrice": 24, "seedRank": 1, "growthPerDay": 5.4,
+      "comfort": { "moisture": [38, 70], "humidity": [46, 74], "warmth": [42, 62] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 52, "hardiness": 40, "bloomSize": 58, "colour": "Lamp-gold", "scent": 44, "variegation": 10 },
+      "tags": ["glow", "pale"], "illegal": false, "bloomStyle": "lantern",
+      "palette": { "leaf": "#5d7f63", "bloom": "#ffd166", "accent": "#fff1b8", "glow": "#ffcf4a" },
+      "pestSusceptibility": { "glass_midge": 1.2, "soot_moth": 1.2 },
+      "needsGlow": true, "noGlowPenalty": 0.7,
+      "mechanic": "It glows only beside another glowing plant."
+    },
+    "rustcap": {
+      "name": "Rustcap", "latin": "Fungus ferrugineus", "rarity": 2, "guidePrice": 18, "seedPrice": 9, "seedRank": 2, "growthPerDay": 6.2,
+      "comfort": { "moisture": [55, 85], "humidity": [65, 92], "warmth": [24, 48] },
+      "drift": { "warmThreshold": 46, "warmEvaporation": 0.4, "humidityRelax": 0.2 },
+      "traits": { "vigour": 48, "hardiness": 70, "bloomSize": 40, "colour": "Oxide", "scent": 55, "variegation": 5 },
+      "tags": ["dark", "soot", "deep"], "illegal": false, "bloomStyle": "mushroom",
+      "palette": { "leaf": "#8a6a55", "bloom": "#b5562b", "accent": "#e0a35c", "glow": "#d97a3a" },
+      "pestSusceptibility": { "cinder_beetle": 0.8, "brass_aphid": 0.8 },
+      "rustsBoiler": true,
+      "mechanic": "It grows in the dark and rusts the boiler that keeps it."
+    },
+    "mimic_vine": {
+      "name": "Mimic Vine", "latin": "Vitis mentiens", "rarity": 4, "guidePrice": 42, "seedPrice": 26, "seedRank": 2, "growthPerDay": 6.0,
+      "comfort": { "moisture": [34, 68], "humidity": [42, 74], "warmth": [40, 64] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 60, "hardiness": 50, "bloomSize": 56, "colour": "Mimic-grey", "scent": 30, "variegation": 45 },
+      "tags": ["climber", "deceptive"], "illegal": false, "bloomStyle": "vine",
+      "palette": { "leaf": "#667055", "bloom": "#c9b8c6", "accent": "#efe1ec", "glow": "#d8c4dd" },
+      "pestSusceptibility": { "glass_midge": 1.1, "soot_moth": 1.1 },
+      "mimicLens": true,
+      "mechanic": "It wears another ailment's look. Trust the instruments, not the leaves."
+    },
+    "sopor_lily": {
+      "name": "Sopor Lily", "latin": "Lilium sopor", "rarity": 5, "guidePrice": 52, "seedPrice": 32, "seedRank": 3, "growthPerDay": 5.0,
+      "comfort": { "moisture": [40, 72], "humidity": [50, 80], "warmth": [42, 62] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 50, "hardiness": 38, "bloomSize": 70, "colour": "Moon-white", "scent": 92, "variegation": 8 },
+      "tags": ["pale", "fragrant", "deep"], "illegal": false, "bloomStyle": "lily",
+      "palette": { "leaf": "#5f8370", "bloom": "#f3efe2", "accent": "#e6d7a0", "glow": "#fff3c4" },
+      "pestSusceptibility": { "glass_midge": 0.7, "soot_moth": 0.8 },
+      "perfume": { "range": 1, "reduction": 0.45 },
+      "mechanic": "Its perfume smothers pests in this bay and the next; linger too long and it will smother you too."
+    },
+    "snaresnap": {
+      "name": "Snaresnap", "latin": "Muscipula artifex", "rarity": 5, "guidePrice": 48, "seedPrice": 30, "seedRank": 4, "growthPerDay": 5.6,
+      "comfort": { "moisture": [44, 78], "humidity": [55, 88], "warmth": [40, 62] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.45, "humidityRelax": 0.25 },
+      "traits": { "vigour": 66, "hardiness": 55, "bloomSize": 54, "colour": "Arterial", "scent": 12, "variegation": 22 },
+      "tags": ["climber", "carnivorous", "deep"], "illegal": false, "bloomStyle": "trap",
+      "palette": { "leaf": "#5c7a4c", "bloom": "#a62f3a", "accent": "#e3c66b", "glow": "#d84a4a" },
+      "pestSusceptibility": { "bell_wasp": 1.0, "brass_aphid": 1.2 },
+      "eatsPests": true,
+      "mechanic": "It eats pests — and will take a finger, a cutting, or an apprentice who lingers."
+    },
+    "whisperleaf": {
+      "name": "Whisperleaf", "latin": "Folium susurrans", "rarity": 6, "guidePrice": 44, "seedPrice": 30, "seedRank": 4, "growthPerDay": 6.0,
+      "comfort": { "moisture": [36, 68], "humidity": [44, 74], "warmth": [44, 66] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 56, "hardiness": 40, "bloomSize": 50, "colour": "Opium-grey", "scent": 85, "variegation": 20 },
+      "tags": ["illegal", "narcotic", "pale"], "illegal": true, "bloomStyle": "poppy",
+      "palette": { "leaf": "#7d857b", "bloom": "#d8cfc0", "accent": "#8c6f8f", "glow": "#cdb8e0" },
+      "pestSusceptibility": { "soot_moth": 0.9 },
+      "heatGrow": 9, "heatSale": 14, "fenceMult": 4.0,
+      "mechanic": "A narcotic sap that sells for a fortune down the alley."
+    },
+    "gravid_pod": {
+      "name": "Gravid Pod", "latin": "Capsula praegnans", "rarity": 6, "guidePrice": 50, "seedPrice": 34, "seedRank": 4, "growthPerDay": 6.6,
+      "comfort": { "moisture": [38, 70], "humidity": [46, 76], "warmth": [46, 68] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 64, "hardiness": 55, "bloomSize": 52, "colour": "Bile-green", "scent": 18, "variegation": 28 },
+      "tags": ["illegal", "invasive", "green"], "illegal": true, "bloomStyle": "pods",
+      "palette": { "leaf": "#557a45", "bloom": "#a7c24e", "accent": "#3c4d22", "glow": "#b9d85a" },
+      "pestSusceptibility": { "brass_aphid": 0.8 },
+      "heatGrow": 10, "heatSale": 15, "fenceMult": 3.2,
+      "mechanic": "Its seeds do not stay where they are put."
+    },
+    "emberdust_poppy": {
+      "name": "Emberdust Poppy", "latin": "Papaver pyrius", "rarity": 6, "guidePrice": 48, "seedPrice": 36, "seedRank": 4, "growthPerDay": 5.8,
+      "comfort": { "moisture": [28, 56], "humidity": [28, 58], "warmth": [56, 80] },
+      "drift": { "warmThreshold": 58, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 60, "hardiness": 60, "bloomSize": 60, "colour": "Cold-ember", "scent": 25, "variegation": 35 },
+      "tags": ["illegal", "ember", "glow"], "illegal": true, "bloomStyle": "poppy",
+      "palette": { "leaf": "#6e6a4c", "bloom": "#ff7a3a", "accent": "#ffe0a8", "glow": "#ffb347" },
+      "pestSusceptibility": { "cinder_beetle": 0.9 },
+      "heatGrow": 10, "heatSale": 16, "fenceMult": 4.2,
+      "mechanic": "Its dust burns cold. The Fence pays by the pinch."
+    },
+    "nightshade_bloom": {
+      "name": "Nightshade Bloom", "latin": "Atropa noctis", "rarity": 7, "guidePrice": 56, "seedPrice": 40, "seedRank": 4, "growthPerDay": 5.4,
+      "comfort": { "moisture": [40, 72], "humidity": [48, 78], "warmth": [42, 64] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 50, "hardiness": 45, "bloomSize": 68, "colour": "Violet-black", "scent": 70, "variegation": 15 },
+      "tags": ["illegal", "venom", "dark"], "illegal": true, "bloomStyle": "bell",
+      "palette": { "leaf": "#44584c", "bloom": "#6b4a9e", "accent": "#c9a6ff", "glow": "#9d7be0" },
+      "pestSusceptibility": { "glass_midge": 0.8 },
+      "heatGrow": 12, "heatSale": 20, "fenceMult": 4.8,
+      "mechanic": "Lethal venom in every petal; the alley pays best for it."
+    },
+    "broken_orchid": {
+      "name": "Broken Orchid", "latin": "Orchis fracta", "rarity": 7, "guidePrice": 52, "seedPrice": 38, "seedRank": 4, "growthPerDay": 6.2,
+      "comfort": { "moisture": [32, 64], "humidity": [46, 78], "warmth": [44, 66] },
+      "drift": { "warmThreshold": 54, "warmEvaporation": 0.5, "humidityRelax": 0.25 },
+      "traits": { "vigour": 44, "hardiness": 30, "bloomSize": 66, "colour": "Fractured glass", "scent": 40, "variegation": 60 },
+      "tags": ["illegal", "glass", "unstable"], "illegal": true, "bloomStyle": "fractured",
+      "palette": { "leaf": "#6f7a79", "bloom": "#d7e6e4", "accent": "#f3fbff", "glow": "#bfe9ff" },
+      "pestSusceptibility": { "glass_midge": 1.2 },
+      "heatGrow": 12, "heatSale": 18, "fenceMult": 4.0, "corruption": 1.2,
+      "mechanic": "Unstable graft stock: it corrupts the beds beside it."
+    }
+  },
+  "bedTypes": {
+    "glass_bay": {
+      "name": "Glass Bay", "desc": "Standard staging under glass.", "order": 1, "unlock": "rank1", "costMul": 1.0, "demand": 1.0, "warmthMod": 0, "humidityMod": 0, "evapMul": 1.0, "growthMul": 1.0, "climberBonus": 1.0
+    },
+    "cellar_bed": {
+      "name": "Cellar Bed", "desc": "Hidden, unheated, unlit. The boiler does not know it exists; nor, with luck, does the inspector.", "order": 2, "unlock": "blackMarket", "costMul": 0.9, "demand": 0.0, "warmthMod": -10, "humidityMod": -6, "evapMul": 0.4, "growthMul": 0.9, "climberBonus": 1.0, "hidden": true, "heatFactor": 0.25
+    },
+    "decoy_bay": {
+      "name": "Decoy Bay", "desc": "A bay of harmless, honest plants to make the house look innocent. Masks Heat from the Cellar.", "order": 3, "unlock": "blackMarket", "costMul": 0.7, "demand": 0.5, "warmthMod": 2, "humidityMod": 0, "evapMul": 1.1, "growthMul": 1.15, "climberBonus": 1.0, "decoy": true, "decoyFactor": 0.6
+    },
+    "fungal_bed": {
+      "name": "Fungal Bed", "desc": "Dark, damp, no light. Rustcaps and their kin thrive.", "order": 4, "unlock": "fungalBed", "costMul": 1.2, "demand": 0.5, "warmthMod": -8, "humidityMod": 18, "evapMul": 0.6, "growthMul": 1.0, "climberBonus": 1.0, "dark": true
+    },
+    "ember_frame": {
+      "name": "Ember Frame", "desc": "Hot, dry, brick-lined. A bed for things that like to burn.", "order": 5, "unlock": "emberFrame", "costMul": 1.3, "demand": 1.4, "warmthMod": 12, "humidityMod": -15, "evapMul": 1.5, "growthMul": 1.0, "climberBonus": 1.0
+    },
+    "ward_bed": {
+      "name": "Ward Bed", "desc": "Warded brass quarantine: pests do not spread in or out. Growth is slower.", "order": 6, "unlock": "wardBed", "costMul": 1.5, "demand": 1.2, "warmthMod": 0, "humidityMod": -5, "evapMul": 1.0, "growthMul": 0.9, "climberBonus": 1.0, "ward": true
+    },
+    "arboreal_cage": {
+      "name": "Arboreal Cage", "desc": "A tall iron cage of trellis wire for climbers.", "order": 7, "unlock": "arboreal", "costMul": 1.4, "demand": 0.8, "warmthMod": 0, "humidityMod": 0, "evapMul": 1.0, "growthMul": 1.0, "climberBonus": 1.3
+    },
+    "bog_tank": {
+      "name": "Bog Tank", "desc": "A shallow tank of black water, humid and alive with small food.", "order": 8, "unlock": "bogTank", "costMul": 1.6, "demand": 1.0, "warmthMod": 2, "humidityMod": 20, "evapMul": 0.5, "growthMul": 1.0, "climberBonus": 1.0, "dark": true
+    }
+  },
+  "bedSlots": [
+    { "cost": 0, "rankReq": 1 }, { "cost": 0, "rankReq": 1 },
+    { "cost": 40, "rankReq": 4 }, { "cost": 85, "rankReq": 4 },
+    { "cost": 240, "rankReq": 9 }, { "cost": 360, "rankReq": 9 }, { "cost": 520, "rankReq": 9 }, { "cost": 760, "rankReq": 9 }
+  ],
+  "materials": {
+    "chitin": { "name": "Chitin", "value": 4 },
+    "iridescent_wings": { "name": "Iridescent wings", "value": 7 },
+    "venom_sacs": { "name": "Venom sacs", "value": 9 },
+    "pheromone_glands": { "name": "Pheromone glands", "value": 8 },
+    "silk": { "name": "Silk", "value": 6 },
+    "phosphorescent_dust": { "name": "Phosphorescent dust", "value": 10 },
+    "chitin_scrap": { "name": "Chitin scrap", "value": 1 }
+  },
+  "pests": {
+    "spawnBase": 0.16, "maxPerBed": 3,
+    "damage": { "severity": 0.7, "vigour": 0.35 },
+    "capture": { "zoneBase": 0.14, "netBonus": 0.16, "tweezersBonus": 0.08, "lampBonus": 0.26, "killHalfWidth": 0.2, "sweepSeconds": 1.7 },
+    "list": {
+      "soot_moth": { "name": "Soot Moth", "desc": "A grey-winged moth that lays in warm, still corners. Its wings are prized by milliners and poisoners alike.", "parts": { "iridescent_wings": 1, "silk": 1 }, "scraps": { "chitin_scrap": 2 }, "weatherBias": { "fog": 1.6, "smog": 1.4, "heatwave": 1.2 }, "weight": 10 },
+      "brass_aphid": { "name": "Brass Aphid", "desc": "Soft-bodied and metallic; it clusters on the underside of leaves and drinks the vigour out of them.", "parts": { "chitin": 1 }, "scraps": { "chitin_scrap": 2 }, "weatherBias": { "heatwave": 1.4, "gale": 1.3 }, "weight": 12 },
+      "glass_midge": { "name": "Glass Midge", "desc": "A cloud of tiny, glinting midges that rises off still water at dusk. Their dust phosphoresces when crushed.", "parts": { "phosphorescent_dust": 1 }, "scraps": { "chitin_scrap": 1 }, "weatherBias": { "fog": 1.7, "storm": 1.3, "heatwave": 1.1 }, "weight": 11 },
+      "bell_wasp": { "name": "Bell Wasp", "desc": "A black wasp with a bell-like hum. Its venom sac and pheromone gland are worth more than most blooms.", "parts": { "venom_sacs": 1, "pheromone_glands": 1 }, "scraps": { "chitin_scrap": 2 }, "weatherBias": { "heatwave": 1.5, "smog": 1.2 }, "weight": 7 },
+      "cinder_beetle": { "name": "Cinder Beetle", "desc": "A dull red beetle that thrives in dry heat and leaves little scorched holes behind it.", "parts": { "chitin": 2, "pheromone_glands": 1 }, "scraps": { "chitin_scrap": 3 }, "weatherBias": { "heatwave": 1.8, "frost": 0.4 }, "weight": 8 }
+    }
+  },
+  "items": {
+    "tonic_restorative": { "name": "Restorative Tonic", "desc": "A brown bitterness. Eases the specimen's suffering a little (−12 severity, +6 vigour). It does not cure the cause.", "use": { "type": "heal", "severity": -12, "vigour": 6 } },
+    "tonic_superior": { "name": "Superior Tonic", "desc": "Distilled twice and no questions asked. (−22 severity, +12 vigour.)", "use": { "type": "heal", "severity": -22, "vigour": 12 }, "rankReq": 3 },
+    "growth_serum": { "name": "Growth Serum", "desc": "A sharp-smelling draught that pushes the specimen on by +10 growth.", "use": { "type": "growth", "growth": 10 }, "rankReq": 3 },
+    "nutrient_feed": { "name": "Nutrient Feed", "desc": "Bone meal, potash and something the Apothecary will not name. (+8 vigour.)", "use": { "type": "heal", "severity": 0, "vigour": 8 }, "rankReq": 3 },
+    "reagent_spirit": { "name": "Distilled Spirit", "desc": "A reagent for the workshop bench.", "use": { "type": "reagent" } },
+    "reagent_salts": { "name": "Smelling Salts", "desc": "A reagent for the workshop bench.", "use": { "type": "reagent" } },
+    "sticky_trap": { "name": "Sticky Trap", "desc": "A slab of tarred card. Kills one pest in a bay outright, leaving only scraps.", "use": { "type": "trap" } },
+    "pheromone_lamp": { "name": "Pheromone Lamp", "desc": "A little lamp that draws a pest close and slows it. Use before a capture: widens the live zone for one attempt.", "use": { "type": "lamp" } },
+    "ward_poultice": { "name": "Ward Poultice", "desc": "Warded brass filings in a plaster. (−15 severity; no pests for three days.)", "use": { "type": "heal", "severity": -15, "vigour": 0, "wardDays": 3 } },
+    "show_lure": { "name": "Show Lure", "desc": "A dab behind the petals. The next show judges this specimen more kindly (+10 score).", "use": { "type": "lure" } },
+    "trinket": { "name": "Brass Trinket", "desc": "A small vanity of twisted brass. The stall pays 14 sovereigns.", "use": { "type": "vanity", "value": 14 } },
+    "implant_heart": { "name": "Pressure-fed Heart", "desc": "A brass pump grafted to the root. +8 vigour, +10% growth, but it drinks steam and rusts in damp beds.", "use": { "type": "implant" }, "rankReq": 3 },
+    "implant_weave": { "name": "Brass-leaf Weave", "desc": "A lattice of fine wire over the leaves. +15 hardiness. It drinks steam and rusts in damp beds.", "use": { "type": "implant" }, "rankReq": 3 },
+    "implant_stem": { "name": "Valve Stem", "desc": "A valve set into the stem. +20% growth. It drinks steam and rusts in damp beds.", "use": { "type": "implant" }, "rankReq": 3 },
+    "implant_eye": { "name": "Ocular Lens", "desc": "A tiny brass lens. The brass lens names the ailment outright, at any severity. It drinks steam and rusts in damp beds.", "use": { "type": "implant" }, "rankReq": 3 }
+  },
+  "implants": {
+    "scandalChance": 0.3, "scandalExtraPerImplant": 0.1, "scandalReknownLoss": 15, "scandalBanDays": 14,
+    "dampExtraStress": 1.0, "steamDemandEach": 0.25,
+    "list": {
+      "implant_heart": { "vigour": 8, "growthMul": 1.1 },
+      "implant_weave": { "hardiness": 15 },
+      "implant_stem": { "growthMul": 1.2 },
+      "implant_eye": { "reveals": true }
+    }
+  },
+  "tools": {
+    "net": { "name": "Fine Net", "desc": "A hoop of gauze. Widens the live-capture zone.", "rankReq": 3 },
+    "tweezers": { "name": "Brass Tweezers", "desc": "For delicate work. Widens the live zone a little.", "rankReq": 3 },
+    "master_lens": { "name": "Master Lens", "desc": "Ground by the Apothecary. The brass lens names the ailment once it is at least 15 severity.", "rankReq": 5 }
+  },
+  "recipes": [
+    { "id": "craft_superior_tonic", "name": "Superior Tonic", "rankReq": 5, "needs": { "chitin": 1, "venom_sacs": 1, "reagent_salts": 1 }, "gives": { "item": "tonic_superior", "qty": 1 }, "desc": "Parts and salts into a double-distilled tonic." },
+    { "id": "craft_growth_serum", "name": "Growth Serum", "rankReq": 5, "needs": { "phosphorescent_dust": 1, "silk": 1, "reagent_spirit": 1 }, "gives": { "item": "growth_serum", "qty": 1 }, "desc": "Glow-dust and spirit into a pushing draught." },
+    { "id": "craft_ward_poultice", "name": "Ward Poultice", "rankReq": 5, "needs": { "chitin": 2, "silk": 1 }, "gives": { "item": "ward_poultice", "qty": 1 }, "desc": "Warded brass in a plaster." },
+    { "id": "craft_show_lure", "name": "Show Lure", "rankReq": 5, "needs": { "pheromone_glands": 1, "phosphorescent_dust": 1 }, "gives": { "item": "show_lure", "qty": 1 }, "desc": "A dab that flatters the petals under the judges' lamps." },
+    { "id": "craft_trinket", "name": "Brass Trinket", "rankReq": 5, "needs": { "iridescent_wings": 1, "silk": 1 }, "gives": { "item": "trinket", "qty": 1 }, "desc": "A vanity for the stall." },
+    { "id": "craft_sticky_trap", "name": "Sticky Trap", "rankReq": 5, "needs": { "chitin": 1, "silk": 1 }, "gives": { "item": "sticky_trap", "qty": 1 }, "desc": "Tarred card and chitin glue." },
+    { "id": "craft_pheromone_lamp", "name": "Pheromone Lamp", "rankReq": 5, "needs": { "pheromone_glands": 1, "reagent_spirit": 1 }, "gives": { "item": "pheromone_lamp", "qty": 1 }, "desc": "A lamp that draws and slows one pest." },
+    { "id": "craft_master_lens", "name": "Master Lens", "rankReq": 5, "needs": { "iridescent_wings": 1, "phosphorescent_dust": 1, "reagent_spirit": 1 }, "gives": { "tool": "master_lens" }, "desc": "A lens that reads the ailment in the leaf." }
+  ],
+  "shops": {
+    "relPerPurchase": 1, "relPerTrade": 1,
+    "relTiers": [ { "at": 0, "name": "Cool" }, { "at": 8, "name": "Known" }, { "at": 20, "name": "Trusted" }, { "at": 40, "name": "Confidant" } ],
+    "list": {
+      "stall": {
+        "name": "The Market Stall", "keeper": "Your own trestle table", "rankReq": 1, "tab": "Stall", "tagline": "Where the ordinary world buys what you grow.", "wants": "Nothing but your best blooms."
+      },
+      "apothecary": {
+        "name": "The Apothecary", "keeper": "Mrs. Cassia Wicker", "rankReq": 1, "tab": "Apothecary", "tagline": "Brown bottles, brass scales, and a memory for who owes what.", "wants": "Pest parts; anything poisonous, anything with wings.",
+        "stock": [
+          { "id": "tonic_restorative", "name": "Restorative Tonic", "kind": "item", "itemId": "tonic_restorative", "price": 9, "stock": 3, "rankReq": 1 },
+          { "id": "reagent_spirit", "name": "Distilled Spirit", "kind": "item", "itemId": "reagent_spirit", "price": 5, "stock": 6, "rankReq": 1 },
+          { "id": "reagent_salts", "name": "Smelling Salts", "kind": "item", "itemId": "reagent_salts", "price": 6, "stock": 6, "rankReq": 1 },
+          { "id": "tonic_superior", "name": "Superior Tonic", "kind": "item", "itemId": "tonic_superior", "price": 22, "stock": 2, "rankReq": 3 },
+          { "id": "growth_serum", "name": "Growth Serum", "kind": "item", "itemId": "growth_serum", "price": 16, "stock": 2, "rankReq": 3 },
+          { "id": "nutrient_feed", "name": "Nutrient Feed", "kind": "item", "itemId": "nutrient_feed", "price": 12, "stock": 3, "rankReq": 3 }
+        ]
+      },
+      "blacksmith": {
+        "name": "The Blacksmith", "keeper": "Mr. Anselm Tarr", "rankReq": 1, "tab": "Blacksmith", "tagline": "Soot to the elbows, honest as a rivet.", "wants": "Sovereigns, and later a little ore.",
+        "stock": [
+          { "id": "coal_bundle", "name": "Coal scuttle (5 lumps)", "kind": "coal", "qty": 5, "price": 5, "stock": 4, "rankReq": 1 },
+          { "id": "tool_net", "name": "Fine Net", "kind": "tool", "toolId": "net", "price": 18, "stock": 1, "rankReq": 3 },
+          { "id": "tool_tweezers", "name": "Brass Tweezers", "kind": "tool", "toolId": "tweezers", "price": 14, "stock": 1, "rankReq": 3 },
+          { "id": "overhaul", "name": "Boiler overhaul", "kind": "service", "service": "pressure", "amount": 14, "price": 8, "stock": 2, "rankReq": 3 },
+          { "id": "pheromone_lamp", "name": "Pheromone Lamp", "kind": "item", "itemId": "pheromone_lamp", "price": 9, "stock": 3, "rankReq": 5 },
+          { "id": "sticky_trap", "name": "Sticky Trap", "kind": "item", "itemId": "sticky_trap", "price": 7, "stock": 3, "rankReq": 3 }
+        ]
+      },
+      "seedsman": {
+        "name": "The Seedsman", "keeper": "Old Pell", "rankReq": 1, "tab": "Seedsman", "tagline": "Paper packets in a hundred drawers, each labelled in a hand you half-recognise.", "wants": "Coin, and cuttings that interest him.",
+        "stock": [
+          { "id": "seed_glass_orchid", "name": "Glass Orchid seed", "kind": "seed", "species": "glass_orchid", "price": 18, "stock": 2, "rankReq": 1 },
+          { "id": "seed_emberfern", "name": "Emberfern seed", "kind": "seed", "species": "emberfern", "price": 10, "stock": 3, "rankReq": 1 },
+          { "id": "seed_lantern_bloom", "name": "Lantern Bloom seed", "kind": "seed", "species": "lantern_bloom", "price": 24, "stock": 2, "rankReq": 1 },
+          { "id": "seed_rustcap", "name": "Rustcap seed", "kind": "seed", "species": "rustcap", "price": 9, "stock": 2, "rankReq": 2 },
+          { "id": "seed_mimic_vine", "name": "Mimic Vine seed", "kind": "seed", "species": "mimic_vine", "price": 26, "stock": 2, "rankReq": 2 },
+          { "id": "seed_sopor_lily", "name": "Sopor Lily seed", "kind": "seed", "species": "sopor_lily", "price": 32, "stock": 1, "rankReq": 3 },
+          { "id": "seed_snaresnap", "name": "Snaresnap seed", "kind": "seed", "species": "snaresnap", "price": 30, "stock": 1, "rankReq": 4 }
+        ]
+      },
+      "graftworks": {
+        "name": "The Graftworks", "keeper": "Madame Verity Coil", "rankReq": 3, "tab": "Graftworks", "tagline": "Where the plant ends and the machine begins.", "wants": "Coin and rare parts. She is very particular about the parts.",
+        "stock": [
+          { "id": "implant_heart", "name": "Pressure-fed Heart", "kind": "item", "itemId": "implant_heart", "price": 46, "stock": 1, "rankReq": 3 },
+          { "id": "implant_weave", "name": "Brass-leaf Weave", "kind": "item", "itemId": "implant_weave", "price": 52, "stock": 1, "rankReq": 3 },
+          { "id": "implant_stem", "name": "Valve Stem", "kind": "item", "itemId": "implant_stem", "price": 58, "stock": 1, "rankReq": 3 },
+          { "id": "implant_eye", "name": "Ocular Lens", "kind": "item", "itemId": "implant_eye", "price": 48, "stock": 1, "rankReq": 3 }
+        ]
+      },
+      "patron": {
+        "name": "The Patron's Agent", "keeper": "Lady Honoria Vane's secretary", "rankReq": 6, "tab": "Patron", "tagline": "Commissions for those whose names Lady Vane can bear to say aloud.", "wants": "Reknown. Only Reknown."
+      },
+      "fence": {
+        "name": "The Fence", "keeper": "A voice behind a grating", "rankReq": 4, "tab": "The Fence", "tagline": "A back alley that smells of wet coal and easy money.", "wants": "Illegal blooms. He pays in sovereigns and Heat.",
+        "stock": [
+          { "id": "illegal_whisperleaf", "name": "Whisperleaf seed", "kind": "illegalSeed", "species": "whisperleaf", "price": 30, "stock": 1, "rankReq": 4 },
+          { "id": "illegal_gravid_pod", "name": "Gravid Pod seed", "kind": "illegalSeed", "species": "gravid_pod", "price": 34, "stock": 1, "rankReq": 4 },
+          { "id": "illegal_emberdust_poppy", "name": "Emberdust Poppy seed", "kind": "illegalSeed", "species": "emberdust_poppy", "price": 36, "stock": 1, "rankReq": 4 },
+          { "id": "illegal_nightshade_bloom", "name": "Nightshade Bloom seed", "kind": "illegalSeed", "species": "nightshade_bloom", "price": 40, "stock": 1, "rankReq": 4 },
+          { "id": "illegal_broken_orchid", "name": "Broken Orchid seed", "kind": "illegalSeed", "species": "broken_orchid", "price": 38, "stock": 1, "rankReq": 4 }
+        ]
+      }
+    }
+  },
+  "patron": {
+    "refreshDays": 14,
+    "commissions": [
+      { "id": "glow", "title": "Something that glows", "desc": "Lady Vane desires a glowing bloom for her winter garden.", "requires": { "tag": "glow" }, "coins": 48, "reknown": 8 },
+      { "id": "glass", "title": "Fragile glass", "desc": "A glassy specimen, perfect and unmarked, for the conservatory mantel.", "requires": { "tag": "glass", "minBloomSize": 58 }, "coins": 44, "reknown": 9 },
+      { "id": "scent", "title": "A scent to remember", "desc": "A bloom of overwhelming perfume. Lady Vane's guests must be unable to forget it.", "requires": { "minScent": 75 }, "coins": 52, "reknown": 10 },
+      { "id": "rarity", "title": "The collector's piece", "desc": "Something rare. Rarity is its own argument.", "requires": { "minRarity": 5 }, "coins": 70, "reknown": 12 }
+    ]
+  },
+  "blackMarket": {
+    "inspectorAt": 25, "shakedownAt": 50, "raidAt": 80,
+    "heatDecay": 1.2, "bribeHeatTo": 12, "favourPerSale": 4, "reknownLossPerFavour": 0.5,
+    "raidFineFraction": 0.25, "raidHeatTo": 15, "raidBanDays": 14,
+    "maxIllegalBedsForDecoy": true
+  },
+  "drift": { "chance": 0.35, "variegationGain": 3 },
+  "market": {
+    "stallFactor": 1.0, "wardianMult": 1.6, "auctionMult": 1.25, "fenceMultDefault": 3.0,
+    "themeMult": 1.5, "glutStep": 0.2, "glutMin": 0.35, "bloomRequired": true
+  },
+  "shows": {
+    "entryFee": [3, 8, 20, 48],
+    "circuits": [
+      { "id": "village", "name": "Village Fête", "rankReq": 1, "purse": [18, 10, 5], "reknown": [6, 4, 2], "rivalScale": 1.0 },
+      { "id": "county", "name": "County Show", "rankReq": 6, "purse": [56, 30, 15], "reknown": [14, 9, 5], "rivalScale": 1.3 },
+      { "id": "national", "name": "National Exhibition", "rankReq": 8, "purse": [140, 80, 40], "reknown": [30, 18, 10], "rivalScale": 1.7 },
+      { "id": "royal", "name": "Royal Exhibition", "rankReq": 10, "purse": [340, 200, 100], "reknown": [60, 38, 20], "rivalScale": 2.2 }
+    ],
+    "weights": { "bloomSize": 0.45, "vigour": 0.6, "condition": 0.35, "severity": 0.4, "rarity": 2.0, "cultivarBonus": 4, "variegationDivisor": 20, "lureBonus": 10 },
+    "themes": [
+      { "id": "glow", "name": "Things That Glow", "desc": "The judges want light in the petals.", "tags": ["glow"], "bonus": 30 },
+      { "id": "glass", "name": "Pale Fragility", "desc": "Glass, pallor and the fear of breaking.", "tags": ["glass", "pale"], "bonus": 30 },
+      { "id": "ember", "name": "Ember and Ash", "desc": "Heat, soot and things that smoulder.", "tags": ["ember", "fire", "soot"], "bonus": 30 },
+      { "id": "dark", "name": "Soot and Shadow", "desc": "What grows without light.", "tags": ["dark", "deep"], "bonus": 30 },
+      { "id": "fragrant", "name": "The Scented Hour", "desc": "A bloom whose perfume is judged before its form.", "trait": "scent", "threshold": 65, "bonus": 30 },
+      { "id": "freaks", "name": "Freaks of Form", "desc": "Variegation, mutation, the pleasing wrong shape.", "trait": "variegation", "threshold": 35, "bonus": 30 },
+      { "id": "venom", "name": "Beautiful Poisons", "desc": "Venom and dangerous sap, judged by the brave.", "tags": ["venom", "narcotic"], "bonus": 30 }
+    ],
+    "rivalRoster": [
+      { "id": "miss_havisham", "name": "Miss Havisham", "species": "glass_orchid", "base": 72, "variance": 0.08, "line": "Glass Orchids, and a stare that reports you to yourself.", "unlockSpecies": "glass_orchid", "unlockText": "Miss Havisham sends a Glass Orchid offset, wrapped in grey tissue — with no note." },
+      { "id": "barnaby_soot", "name": "Barnaby Soot", "species": "rustcap", "base": 64, "variance": 0.08, "line": "Rustcaps in oiled crates. Industrial, and not above a little sabotage.", "unlockSpecies": "rustcap", "unlockText": "Barnaby Soot leaves a Rustcap culture at your door, with a card that reads only: 'You win. For now.'" },
+      { "id": "willow_sisters", "name": "The Willow Sisters", "species": "lantern_bloom", "base": 67, "variance": 0.07, "line": "Two sisters and one lantern-bloom display, splitting every prize down the middle.", "unlockSpecies": "lantern_bloom", "unlockText": "The Willow Sisters send a Lantern Bloom slip and an invitation to share a bed: a co-op courtesy." },
+      { "id": "dr_vex", "name": "Dr. Vex", "species": "mimic_vine", "base": 69, "variance": 0.1, "line": "Mimic Vines and falsified pedigree papers. He cheats; he is also charming.", "unlockSpecies": "mimic_vine", "unlockText": "Dr. Vex sends a Mimic Vine cutting with a forged certificate. It may be the most honest thing he has done." }
+    ],
+    "beatUnlockAt": 3,
+    "rewardTable": [
+      { "weight": 4, "type": "seed", "species": "lantern_bloom", "qty": 1 },
+      { "weight": 3, "type": "seed", "species": "sopor_lily", "qty": 1 },
+      { "weight": 3, "type": "seed", "species": "snaresnap", "qty": 1 },
+      { "weight": 3, "type": "item", "itemId": "trinket", "qty": 1 },
+      { "weight": 2, "type": "coal", "qty": 5 },
+      { "weight": 3, "type": "reknown", "qty": 4 },
+      { "weight": 2, "type": "item", "itemId": "show_lure", "qty": 1 }
+    ]
+  },
+  "grafting": {
+    "jitter": 7, "rarityBonusMixedSpecies": 1, "startGrowth": 10, "startVigour": 72, "startStage": "seedling",
+    "namePrefixes": ["Vesper", "Soot", "Glim", "Thorn", "Mourn", "Aurel", "Cind", "Quill", "Hollow", "Bram", "Opal", "Vane", "Mirk", "Sol", "Umber"],
+    "nameSuffixes": ["bloom", "fern", "writhe", "glove", "star", "spire", "veil", "tide", "crown", "wisp", "hush", "glass", "thorn"],
+    "cuttingVigourCost": 4, "cuttingGrowthMin": 25, "seedVigourVariance": 6
+  },
+  "trade": {
+    "apothecaryParts": { "chitin": 3, "iridescent_wings": 6, "venom_sacs": 9, "pheromone_glands": 8, "silk": 5, "phosphorescent_dust": 10, "chitin_scrap": 1 },
+    "cuttingValueFactor": 0.35, "trinketValue": 14
+  },
+  "ui": {
+    "romans": ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"],
+    "romanRoom": "The Glasshouse"
+  }
+}

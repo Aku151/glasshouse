@@ -1,0 +1,444 @@
+# The Glasshouse — Design & Balance
+
+This document records every design decision, the balance numbers, and where to change them. **All numbers live in `config.json`**; the paths below are relative to its root. Code never hard-codes a tunable value.
+
+---
+
+## 1. Pitch and pillars
+
+You are a 19th-century grower in a glasshouse that is half cathedral, half machine. Nurture fantasy plants from cutting to perfect bloom, keep the boiler alive, hunt pests, trade in the Arcade and carry a specimen from the village fête to the Royal Exhibition. Tone: gaslight, soot, fragile beauty, obsession.
+
+| Pillar | How the game enforces it |
+| --- | --- |
+| **Diagnosis is the skill** | The plant's true conditions (moisture, humidity, warmth) and affliction are never printed. The lens shows only leaf/stem/soil-surface signs; hygrometer reads only soil moisture; the tell-tale dial reads only bed warmth. The same "curled, dull leaves" glance appears for every affliction. Only treatment success reveals that a reading was right — and only as Insight, never as a named cause. |
+| **The conservatory is a machine** | Boiler pressure decays daily; stoking costs coal; pressure sets bed warmth; weather hits the boiler, the beds and the pest population at once. From Rank 5 every bed draws on one shared pressure budget and valves trade coal against heat. |
+| **Two economies, two audiences** | Above: Sovereigns (coin) and Reknown (standing, only from shows and commissions). Below: pest parts, Fence money, Favour and Heat. Favour lowers Reknown; bribes are paid in Reknown. |
+| **Everything connects** | Weather → pest arrival → parts → workshop remedies and lures → healthier, better-formed plants → show scores → Reknown → county/national/royal access and patron commissions. |
+
+**Language:** British English throughout (`colour`, `centre`, `grey`; in-game labels: Sovereigns, Reknown, “Mist”, “Village Fête”).
+
+---
+
+## 2. Technical decisions
+
+- **Plain HTML/CSS/JS modules, no build step, no dependencies, no network calls.** `index.html` loads `src/main.js`; `fetch('config.json')` reads the single tuning file. Published as static files on GitHub Pages.
+- **Why a static server is needed locally:** browsers block `fetch()` and ES modules on `file://`. The online copy has no such limitation; locally use `python -m http.server 8010` (or `npm run serve`). This is the only concession; there is no backend code.
+- **Canvas 2D, not Three.js (M6 deviation).** The brief allows Three.js only from M6. M6 is implemented as an art-direction pass on the Canvas 2D scene instead: full-room Victorian glasshouse interior, animated weather inside and outside the glass, procedural plant renderers for all twelve species and five growth stages, live boiler gauge and firebox, lamps, dust, frost ferns, rain, the lot. Rationale: the brief forbids runtime network calls (so Three.js would have to be vendored), a polished 2D painterly scene was judged higher quality per hour than a low-poly 3D one, and it keeps the game a single static page that opens instantly. The renderer is isolated in `src/render.js` and reads state only; it can be replaced by a WebGL scene without touching rules.
+- **Persistence:** one `localStorage` slot, `config.save.key` (`glasshouse.save.v1`), schema `config.save.schema` (1). `src/state.js` guards against malformed saves and older schemas (a mismatched schema is ignored, not half-loaded). The save is written after every action, day and view change.
+- **Determinism:** all randomness runs through a seeded generator whose state is stored in the save (`state.rngState`). A new game's seed is drawn from time and `Math.random`; tests pass an explicit seed. Given the same seed and the same choices, the weather sequence, pest arrivals, rival scores and grafting jitter are repeatable. (This matters for the async multiplayer options in `MULTIPLAYER_OPTIONS.md`.)
+- **Separation:** `rules.js`, `leveling.js`, `rng.js` are pure Node-testable; `render.js` and `ui.js` are presentation only; `main.js` wires them.
+
+---
+
+## 3. The day
+
+`config.day`
+
+| Value | Default | Meaning |
+| --- | --- | --- |
+| `interventionsPerDay` | 2 | Water, Mist, Stoke, using an item, taking a cutting/seed, grafting, fitting an implant and each capture attempt all spend one. Instruments are free. |
+| `showIntervalDays` | 14 | Fortnightly show cycle and shop restock cycle. |
+| `firstShowDay` | 12 | First village fête; the opening orchid is at growth 46 and reaches bloom around day 9–11 with steady care. |
+
+Order of resolution when **End the day** is pressed (`endDay` in `rules.js`):
+
+1. Apprentice (Rank 9) waters any bay whose plant is more than 10 below its moisture comfort floor (+16).
+2. Boiler pressure decays: `(pressureDecay + weather.boilerDrain + demand × budgetDemandDrain + rustcaps × rustcapDrain) × valve.decay` — the demand term only from Rank 5. `rustcapDrain` is added after the valve multiplier.
+3. Night toll in each bay, for the weather **of the day just ending**: warmth relaxes towards `baseWarmth + (pressure − neutral) × warmthPerPressurePoint × valve.warmth + weather.warmthHold + bedType.warmthMod`; soil evaporates `(weather.evaporation + max(0, warmth − species.warmThreshold) × species.warmEvaporation) × bedType.evapMul`; humidity relaxes towards `weather.ambientHumidity + bedType.humidityMod`.
+4. Affliction progress (see §4), growth, vigour, rescue tracking, death.
+5. Neighbour effects: Emberfern sheds +2.5 warmth to neighbours when its own bed is above comfort + 2; Broken Orchid adds +1.2 severity to neighbours. **Ward beds are immune.**
+6. Pests: Snaresnap eats one resident pest and gains +3 growth; new arrivals are rolled (see §8).
+7. Heat decays; crossing inspector / shakedown / raid thresholds fires (see §10).
+8. The day advances: a new weather is drawn, its onset is applied to every living plant when the weather changes, and — if it is a Gale — pollen drifts between neighbouring bays (see §6). Actions reset.
+9. A show closes unentered (next one scheduled), shops restock on the show cycle, patron commissions expire/refresh.
+
+On the glasshouse panel, one action is two clicks (choose instrument, read; choose intervention, see the journal line). The journal never interprets; it records weather prose, actions and events.
+
+---
+
+## 4. Diagnosis and afflictions
+
+### Hidden model
+
+Each living plant carries six continuous values 0–100: `moisture`, `humidity`, `warmth` (the bed environment) and `vigour`, `severity`, `growth`. The cause of illness is whichever affliction currently has the largest **stress**, where stress is a sum of weighted shortfalls outside the species' comfort band:
+
+```
+stress(cause) = Σ over drivers: weight × distance outside band
+```
+
+`afflictions` in `config.json`:
+
+| id | Label (internal only) | Treatment that answers it | Progression | Recovery | Drivers (field, direction, from, weight) | Obscurity |
+| --- | --- | --- | --- | --- | --- | --- |
+| `drought` | Parched root | **Water** | 0.55 | 7/day | moisture below min ×1.0; warmth above max ×0.35 | common |
+| `damp` | Root rot | **Stoke** | 0.50 | 6/day | moisture above max ×1.0; humidity above max ×0.35; warmth below min ×0.3 | common |
+| `scorch` | Heat scorch | **Mist** | 0.60 | 7/day | warmth above max ×1.0; humidity below min ×0.4; moisture below min ×0.25 | common |
+| `chill` | Cold canker | **Stoke** | 0.50 | 6/day | warmth below min ×1.0; moisture above max ×0.25 | obscure |
+
+- Total stress is multiplied by hardiness mitigation `1 − hardiness/100 × 0.25` (0–25% less stress). `1.0` per implant when the bed is wetter than the plant likes is added for implanted plants (0.5 × implant count × `implants.dampExtraStress`).
+- If stress > 0.5: dominant cause becomes the plant's `cause`, severity rises by `stress × progression` (of the dominant cause) plus pest damage; the episode is active. A change of cause resets the episode's diagnosis flag and, on Mimic Vine, picks a new decoy appearance.
+- If stress ≤ 0.5 but pests are present: pests keep adding severity; no recovery.
+- Otherwise severity falls by the current cause's recovery (or 0 if none). When severity reaches 0: cause clears, `episodeActive` ends, `learned[species]` increments, and the **treatment carried through** award is paid once per episode.
+- The dominant affliction's recovery is used when no stress remains even if the cause has just been cleared.
+
+### What the player sees
+
+- **Glance** (`glanceBands` in config): five severity bands with identical text for every affliction (0 healthy, 1–19 mending, 20–49, 50–74, 75–100). The starting severity 24 shows the third band: “The leaves hang half-closed and dulled, as though listening to bad news.”
+- **Brass lens** (`afflictions.*.lens`): three texts per cause — `sick` (severity ≥ 15), `mending` (1–14), `gone` (when severity is 0; drawn from `lastCause`). These *are* cause-specific, but they are observation, not labels, and require inference alongside the other instruments. Mimic Vine (`species.mimicLens`) shows a randomly chosen *other* cause's lens text while ill — the instruments and the eventual recovery are the truth. A dead plant answers nothing.
+- **Reveal rules:** `tools.master_lens` (crafted) appends the internal label when severity ≥ 15; an `implant_eye` (Ocular Lens) appends it at any severity. Nothing else names the cause.
+- **Hygrometer:** gives a 0–100 dial of `moisture` with a word (`instrumentWords.moisture`: ≤20 Bone-dry, ≤34 Dry, ≤50 Damp, ≤68 Wet, >68 Sodden). It reads zero for an empty bay and still reads the soil round a husk.
+- **Tell-tale dial:** dial of `warmth` with a word (`instrumentWords.warmth`: ≤36 Cold, ≤46 Cool, ≤56 Temperate, ≤68 Warm, >68 Hot).
+- **No diagnosis is ever stated.** The only feedback that a choice was right is the Insight line (“Something in the specimen answers. Insight +X (Cultivation).”), paid once per episode on the first action that matches `afflictions[cause].treatment`.
+
+### Wrong treatment
+
+Wrong treatment is not a bolted-on penalty table; it is physical. Watering a drowned plant raises moisture further above the comfort band, so overnight stress and severity climb. Stoking a scorched bed raises warmth. Misting a root-rotted bed raises humidity. This is asserted for all three starting causes by test. A merely unhelpful action (e.g. mist on drought) fails to remove the cause, so the affliction keeps progressing. Blunt cures (tonics) lower severity temporarily but do not remove the condition, so the cause returns unless the environment is right.
+
+### Vigour, rescue, death
+
+`config.damage`: while stress > 0.5 or pests are present, vigour falls by `unwellDrain (0.35) + max(0, severity − wearThreshold (18)) × wearRate (0.1) + pests × pests.damage.vigour (0.35)`; otherwise it rises by `vigourRecovery (2.0)` at severity 0, or 0.4 while mending. Starting vigour 76, starting severity 24. Neglect alone kills a Glass Orchid in roughly 13–16 fair days (test capped at 20); the early-game pests and weather can shorten or lengthen that. **At vigour 0 the plant is dead, permanently**: `dead = true`, pests cleared, all care actions and grafts refuse it, a dead plant never changes again, and a save round-trip keeps it dead. Only clearing the husk (free) makes the bay usable.
+
+**Rescue:** each day with vigour below `riskVigour` (20) increments `riskDays`; on reaching `recoveryVigour` (45) alive, a Rescue award of `rescueBase (80) + rescuePerRiskDay (20) × riskDays` is paid once (decayed per species).
+
+### Where to tune
+
+| Goal | Path |
+| --- | --- |
+| Faster/slower kill from neglect | `afflictions.*.progression`, `damage.*` |
+| Harsher/gentler diagnosis | `afflictions.*.drivers[*].weight`, `species.*.comfort` |
+| Different wrong-treatment strength | `actions.*` amounts, `afflictions.*.drivers` |
+| Ambiguity texts and lens wording | `glanceBands`, `afflictions.*.lens` |
+| Dial words | `instrumentWords` |
+| Starting severity / vigour / growth / cause | `start.*` (`cause: "any"` picks from `start.causes`) |
+| Pests keeping a plant sick | `pests.damage`, `pests.spawnBase` |
+
+---
+
+## 5. Plants
+
+### Trait model
+
+Numeric traits `vigour` (innate hardiness of line — currently used as a rolled trait and show input via cultivar; hardiness drives stress mitigation; bloomSize, scent and variegation drive show and price), `hardiness`, `bloomSize`, `scent`, `variegation`, plus `colour` strings. `rarity` (1–10 scale, species value 2–7) sits on the species, copied to a cultivar as `plant.rarity` when grafting. Seeds and cuttings roll each numeric trait with ±`grafting.seedVigourVariance` (6). Condition is not a trait roll; it is `vigour` plus severity.
+
+### Growth stages (`stages`)
+
+`cutting` (0) → `seedling` (8) → `growing` (25) → `budding` (60) → `bloom` (100). Growth per day = `species.growthPerDay × weather.growthMul × bedType.growthMul × (climber bonus in Arboreal Cage) × (severity penalty: max(0.2, 1 − severity/120)) × (Lantern no-glow penalty 0.7) × implant growth multipliers × (1 + (warmth − 55) × 0.003)`. Seeds start at growth 4, shop cuttings at 20, grafts at `grafting.startGrowth` (10). First reach of bloom pays 150 Insight once per species and triggers illegal-bloom Heat.
+
+### Species (`species`)
+
+| id | Name | Rarity | Guide | Seed price / Rank | Growth/day | Moisture | Humidity | Warmth | Tags | Mechanic as implemented |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `glass_orchid` | Glass Orchid | 3 | 28 | 18 / 1 | 6.0 | 34–66 | 48–76 | 44–64 | glass, pale, fragile | Starting species; tight bands make humidity swings bite. |
+| `emberfern` | Emberfern | 2 | 20 | 10 / 1 | 6.8 | 28–58 | 30–60 | 52–76 | ember, fire, soot | When its warmth exceeds comfort + 2 it adds +2.5 warmth to each neighbour (hardiness-mitigated). Fern renderer with glowing tips. |
+| `lantern_bloom` | Lantern Bloom | 4 | 38 | 24 / 1 | 5.4 | 38–70 | 46–74 | 42–62 | glow, pale | Growth ×0.7 and dim bulbs unless an adjacent living bay holds a species tagged `glow`. |
+| `rustcap` | Rustcap | 2 | 18 | 9 / 2 | 6.2 | 55–85 | 65–92 | 24–48 | dark, soot, deep | Adds `boiler.rustcapDrain` (1.6) pressure decay per day per living Rustcap. |
+| `mimic_vine` | Mimic Vine | 4 | 42 | 26 / 2 | 6.0 | 34–68 | 42–74 | 40–64 | climber, deceptive | Lens shows another cause's sick text (deterministic pick per episode). |
+| `sopor_lily` | Sopor Lily | 5 | 52 | 32 / 3 | 5.0 | 40–72 | 50–80 | 42–62 | pale, fragrant, deep | Multiplies pest arrival chance by 0.55 for its own and adjacent bays (`perfume.reduction` 0.45). |
+| `snaresnap` | Snaresnap | 5 | 48 | 30 / 4 | 5.6 | 44–78 | 55–88 | 40–62 | climber, carnivorous, deep | Eats one pest per night and gains +3 growth. |
+| `whisperleaf` | Whisperleaf | 6 | 44 | 30 (Fence) | 6.0 | 36–68 | 44–74 | 44–66 | illegal, narcotic, pale | Illegal. `heatGrow` 9, `heatSale` 14, `fenceMult` 4.0. |
+| `gravid_pod` | Gravid Pod | 6 | 50 | 34 (Fence) | 6.6 | 38–70 | 46–76 | 46–68 | illegal, invasive, green | Illegal. Heat 10 / 15, Fence ×3.2. |
+| `emberdust_poppy` | Emberdust Poppy | 6 | 48 | 36 (Fence) | 5.8 | 28–56 | 28–58 | 56–80 | illegal, ember, glow | Illegal. Counts as a `glow` neighbour; Heat 10 / 16, Fence ×4.2; draws a warm glow. |
+| `nightshade_bloom` | Nightshade Bloom | 7 | 56 | 40 (Fence) | 5.4 | 40–72 | 48–78 | 42–64 | illegal, venom, dark | Illegal. Heat 12 / 20, Fence ×4.8. |
+| `broken_orchid` | Broken Orchid | 7 | 52 | 38 (Fence) | 6.2 | 32–64 | 46–78 | 44–66 | illegal, glass, unstable | Illegal. Adds +1.2 severity/day to adjacent bays (Ward beds immune). Heat 12 / 18, Fence ×4.0. |
+
+`species.*.drift`: `warmThreshold` (warmth above which extra evaporation begins), `warmEvaporation` (moisture per degree per day), `humidityRelax` (fraction of the gap to ambient closed per day). `bloomStyle` selects the renderer. `pestSusceptibility` weights pest choice (unspecified pests count 0.6).
+
+**Not implemented from the flavour text (documented honestly):** Sopor Lily does not stun the player; Snaresnap does not actually eat cuttings or apprentices; Gravid Pod seeds do not self-sow; "cracks with humidity swings" is modelled by the Glass Orchid's narrow bands and scorch humidity weight rather than a bespoke cracking system.
+
+---
+
+## 6. Weather
+
+`weather.types` — every weather has `onset` (deltas applied to each living plant the moment the weather arrives), `warmthHold` (added to the night's warmth target while it lasts), `ambientHumidity`, `evaporation`, `boilerDrain`, `pestFactor`, `growthMul`, `weight` (draw weight), plus colours and prose for the painter.
+
+| id | Label | Onset warmth / moisture / humidity | Hold | Ambient RH | Evap | Boiler drain | Pest × | Growth × | Weight |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `fair` | Fair | 0 / 0 / 0 | 0 | 52 | 5 | 4 | 1.0 | 1.0 | 34 |
+| `heatwave` | Heatwave | +12 / −8 / −10 | +14 | 28 | 11 | 10 | 1.25 | 1.0 | 12 |
+| `frost` | Frost | −14 / +2 / −4 | −12 | 40 | 3 | 9 | 0.5 | 1.0 | 12 |
+| `storm` | Storm | −4 / +14 / +14 | −3 | 84 | 1 | 8 | 0.8 | 1.0 | 12 |
+| `fog` | Fog | −2 / +4 / +12 | −2 | 88 | 1 | 5 | 1.5 | 0.94 | 12 |
+| `smog` | Smog | +2 / 0 / +2 | +3 | 60 | 3 | 7 | 1.4 | 0.85 | 11 |
+| `gale` | Gale | −5 / −4 / −8 | −4 | 38 | 8 | 7 | 1.1 | 1.0 | 10 |
+
+- **Forecast:** `state.weatherPlan` holds today and the next two days (`weather.planLength` 3). The top bar always shows tomorrow and the day after (the brief asks 1–2 days ahead). A new draw never repeats a non-fair weather immediately (up to 3 re-draws).
+- **Gentle opening:** new games always start `fair, fair, <drawn>`. Weather first turns on Day 3. This is a deliberate onboarding cushion.
+- **Worked tension:** with pressure P, the Glass Orchid's warmth target is `50 + (P − 45) × 0.32 + hold`. In a Heatwave (+14 hold, +12 onset) a stoked boiler pushes it past its 64 warmth ceiling and into scorch; letting the fire die and misting holds it. In a Frost (−12 hold, −14 onset) an unstoked pressure below about 64 cannot keep it above 44 warmth, so the forecast is the cue to stoke before the frost arrives.
+- **Gale pollen drift** (`config.drift`): when a new day is a Gale, each adjacent pair of bays not warded, where at least one plant has growth ≥ 45, has `chance` 0.35 of the larger plant donating its species tags to the other (`extraTags`, affecting show theme matching and cultivar inheritance), plus +3 variegation. The journal describes it. This is cross-breeding *between your own beds*; rival gardens are not simulated as pollen sources.
+
+**Tuning:** `weather.types.*` (strength, drain, pest factor), `weather.types.*.weight` (frequency), `weather.planLength`, `boiler.warmthPerPressurePoint`, `drift.*`.
+
+---
+
+## 7. Boiler, steam and beds
+
+### Boiler (`boiler`)
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `initialPressure` | 52 | New-game pressure. |
+| `neutralPressure` | 45 | Pressure at which pipes neither warm nor chill. |
+| `baseWarmth` | 50 | Warmth target at neutral pressure with no weather hold. |
+| `warmthPerPressurePoint` | 0.32 | Warmth target added per pressure point above neutral (× valve warmth). |
+| `warmthRelax` | 0.5 | Fraction of the gap to target warmth closed each night. |
+| `pressureDecay` | 4 | Base daily pressure loss. |
+| `stoke.pressureGain` | 26 | Pressure per Stoke (× valve gain); 1 lump of coal; +3 warmth all plants; −3 humidity. |
+| `budgetDemandDrain` | 0.55 | Per point of total bed steam demand per day (Rank 5+ only). |
+| `rustcapDrain` | 1.6 | Per living Rustcap per day. |
+| `coalMax` | 36 | Coal bunker capacity. |
+| `valves.1` Banked | gain 0.70, decay 0.65, warmth 0.75 | Less per stoke, slower loss. |
+| `valves.2` Steady | 1.0 / 1.0 / 1.0 | Default. |
+| `valves.3` Roaring | 1.25 / 1.35 / 1.30 | More per stoke, more heat, faster decay. |
+
+Valve `decay` multiplies `(pressureDecay + weather.boilerDrain)`; valve `gain` multiplies stoke pressure; valve `warmth` multiplies the pressure-to-warmth slope (and only applies once the budget is unlocked at Rank 5). Before Rank 5 the valve row is disabled and beds warm alike. Test: Roaring gives more pressure per lump than Banked; adding beds (demand) makes pressure fall faster.
+
+### Bed types (`bedTypes`) and slots (`bedSlots`)
+
+Each type has `demand` (steam draw, Rank 5+), `warmthMod`, `humidityMod`, `evapMul`, `growthMul`, `climberBonus`, `costMul`, `unlock` (unlock feature key or `rank1`).
+
+| id | Name | Demand | Warmth mod | Humidity mod | Evap × | Growth × | Climber × | Cost × | Unlocked |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `glass_bay` | Glass Bay | 1.0 | 0 | 0 | 1.0 | 1.0 | 1.0 | 1.0 | start |
+| `cellar_bed` | Cellar Bed | 0.0 | −10 | −6 | 0.4 | 0.9 | 1.0 | 0.9 | Rank 4 (black market); hides 75% of Heat (`heatFactor` 0.25) |
+| `decoy_bay` | Decoy Bay | 0.5 | +2 | 0 | 1.1 | 1.15 | 1.0 | 0.7 | Rank 4; if it holds a living legal plant, all Heat gains ×0.6 (`decoyFactor`) |
+| `fungal_bed` | Fungal Bed | 0.5 | −8 | +18 | 0.6 | 1.0 | 1.0 | 1.2 | Rank 7 |
+| `ember_frame` | Ember Frame | 1.4 | +12 | −15 | 1.5 | 1.0 | 1.0 | 1.3 | Rank 7 |
+| `ward_bed` | Ward Bed | 1.2 | 0 | −5 | 1.0 | 0.9 | 1.0 | 1.5 | Rank 7; no pest arrivals, blocks neighbour scorch/corruption and Gale pollen |
+| `arboreal_cage` | Arboreal Cage | 0.8 | 0 | 0 | 1.0 | 1.0 | 1.3 | 1.4 | Rank 8 (tag `climber` only) |
+| `bog_tank` | Bog Tank | 1.0 | +2 | +20 | 0.5 | 1.0 | 1.0 | 1.6 | Rank 8 |
+
+Slots (index = beds already built): 1–2 free; 3rd costs 40 × `costMul`, 4th 85, both requiring Rank 4; 5th–8th cost 240 / 360 / 520 / 760, requiring Rank 9 (Curator's annexe). Building a bed type for the first time pays 60 Insight (Workshop, once per type). Plants in beds are shown in two rows of four on the canvas when there are more than four.
+
+**Tuning:** `bedSlots[*].cost`, `bedTypes.*` mods, `boiler.*`. Demand only bites once `unlocks.pressureBudget` (5) is reached; to make the steam budget matter earlier, lower that number.
+
+---
+
+## 8. Pests, capture, parts, crafting
+
+`pests`: `spawnBase` 0.16 per living plant per day, capped at `maxPerBed` 3; modified by weather `pestFactor`, Sopor Lily perfume (×0.55 per neighbouring or own Sopor Lily), and plant weakness `(1 + (1 − vigour/100) × 0.6)`; suppressed by `wardDays` (Ward Poultice) and by Ward beds. A spawning bed picks a pest weighted by `pest.weight × weatherBias × speciesSusceptibility`. Damage: `damage.severity` 0.7 per pest per day (added to severity, prevents recovery), `damage.vigour` 0.35 per pest per day.
+
+| id | Pest | Parts (live capture) | Scraps (killed) | Weather bias | Weight |
+| --- | --- | --- | --- | --- | --- |
+| `soot_moth` | Soot Moth | 1 iridescent wings, 1 silk | 2 chitin scrap | fog 1.6, smog 1.4, heatwave 1.2 | 10 |
+| `brass_aphid` | Brass Aphid | 1 chitin | 2 chitin scrap | heatwave 1.4, gale 1.3 | 12 |
+| `glass_midge` | Glass Midge | 1 phosphorescent dust | 1 chitin scrap | fog 1.7, storm 1.3, heatwave 1.1 | 11 |
+| `bell_wasp` | Bell Wasp | 1 venom sacs, 1 pheromone glands | 2 chitin scrap | heatwave 1.5, smog 1.2 | 7 |
+| `cinder_beetle` | Cinder Beetle | 2 chitin, 1 pheromone glands | 3 chitin scrap | heatwave 1.8, frost 0.4 | 8 |
+
+**Capture** (`pests.capture`): a timing bar sweeps 0→1→0 in `sweepSeconds` 1.7s. Live band width = `zoneBase` 0.14 + `netBonus` 0.16 if net + `tweezersBonus` 0.08 if tweezers + `lampBonus` 0.26 if a Pheromone Lamp is lit for that attempt (cap 0.72). Kill band extends `killHalfWidth` 0.2 either side of the live band; the rest misses. Live = all listed parts, first discovery sets the Codex page (+25 Insight, Workshop, once) and counts toward the Codex; killed = scraps only; miss = nothing, pest stays. Every attempt costs one intervention and removes one pest only on live/kill. A Sticky Trap item removes one pest as scraps without a bar (one intervention). A lit lamp is consumed whether or not the attempt succeeds.
+
+**Materials** (`materials`): chitin 4, iridescent wings 7, venom sacs 9, pheromone glands 8, silk 6, phosphorescent dust 10, chitin scrap 1 (Apothecary values in `trade.apothecaryParts`).
+
+**Recipes** (`recipes`, bench at Rank 5, first make of each pays 60 Workshop Insight once):
+
+| Recipe | Needs | Gives |
+| --- | --- | --- |
+| Superior Tonic | chitin 1, venom sacs 1, reagent salts 1 | `tonic_superior` ×1 |
+| Growth Serum | phosphorescent dust 1, silk 1, reagent spirit 1 | `growth_serum` ×1 (+10 growth) |
+| Ward Poultice | chitin 2, silk 1 | `ward_poultice` ×1 (−15 severity, no pests for 3 days) |
+| Show Lure | pheromone glands 1, phosphorescent dust 1 | `show_lure` ×1 (+10 show score for the next show that specimen enters) |
+| Brass Trinket | iridescent wings 1, silk 1 | `trinket` ×1 (sells for 14 at the stall) |
+| Sticky Trap | chitin 1, silk 1 | `sticky_trap` ×1 |
+| Pheromone Lamp | pheromone glands 1, reagent spirit 1 | `pheromone_lamp` ×1 |
+| Master Lens | iridescent wings 1, phosphorescent dust 1, reagent spirit 1 | tool `master_lens` |
+
+**Tuning:** `pests.spawnBase`, `pests.damage`, `pests.list.*.weatherBias`, `pests.capture.*`, `recipes[*].needs`.
+
+---
+
+## 9. Economy, Arcade and the market
+
+### Currencies
+
+- **Sovereigns** (`state.coins`): start 20. Sinks: coal (1 each; 5 for 5 from the Blacksmith), tools, tonics, seeds, implants, entry fees, beds, raids (25% fine). Sources: market, shows, Fence, commissions.
+- **Reknown** (`state.reknown`): only from shows and patron commissions (and a little from a 1st-place reward roll). Spent only on shakedown bribes; it is never spent on goods. Its purpose is standing (the show circuit is gated by Insight rank, Reknown is the public score shown and the bribe currency).
+- **Insight** (`state.insight`): never spent; see §12.
+- **Genetics**: seeds and cuttings (inventory objects carrying rolled traits, optional cultivar name). Cuttings can be planted, grafted, sold to Old Pell, or received from rivals.
+- **Favour / Heat**: see §10.
+
+### Market value
+
+`plantQuality = (0.55 + 0.45 × bloomSize/100 + scent/400) × (1 + variegation/300) × (0.6 + 0.4 × vigour/100) × (1 − severity/250)`, ×1.25 if a named cultivar.
+
+`price = species.guidePrice × quality × channel`:
+- **Stall** (`sellPlant channel 'stall'`): ×1.0; ×`themeMult` 1.5 if the plant matches the current show theme (tag or trait); × glut factor `max(glutMin 0.35, 1 − 0.2 × previous sales of that species this cycle)`. Glut resets at each restock. Legal plants only, in bloom, alive.
+- **Wardian case** (`'wardian'`, Rank 8): ×`wardianMult` 1.6, no glut, no theme. First shipment pays 80 Workshop Insight once.
+- **Auction house** (`'auction'`, Rank 10): ×`auctionMult` 1.25, named cultivars only.
+- **The Fence** (`'fence'`, Rank 4): × species `fenceMult` (3.2–4.8). Illegal plants only, in bloom. Adds Heat and Favour; no Insight.
+
+Market Insight (`insight.market`): `20 × (price/guidePrice)²` × 1.25 for auction sales; decayed per species (`sale:<species>`) so repeated dumping of one species pays less.
+
+### Keepers and shops (`shops.list`)
+
+Relationships (`state.shop.rel[keeper]`) rise by `relPerPurchase` 1 per purchase and `relPerTrade` 1 per trade-in; tiers `relTiers` Cool (0), Known (8), Trusted (20), Confidant (40). Keeper stock resets to template counts every show cycle (`state.shop.stock`). First purchase from any keeper pays 100 Insight (Workshop) once. **Shop power is horizontal:** tools widen what you can do (capture bands, inspection, timing) rather than multiplying yields.
+
+| Keeper | Rank | Wants | Stock (price, count per cycle) |
+| --- | --- | --- | --- |
+| **The Market Stall** | 1 | your best blooms | No stock; sells legal blooms and Curios (trinket 14); shows the price board from Rank 2. |
+| **Apothecary** — Mrs. Cassia Wicker | 1 | pest parts | Restorative Tonic 9 (3); Distilled Spirit 5 (6); Smelling Salts 6 (6); Superior Tonic 22 (2, R3); Growth Serum 16 (2, R3); Nutrient Feed 12 (3, R3). Buys any part at `trade.apothecaryParts` (chitin 3, wings 6, venom 9, glands 8, silk 5, dust 10, scrap 1). |
+| **Seedsman** — Old Pell | 1 | coin, cuttings | Seeds: Glass Orchid 18 (2), Emberfern 10 (3), Lantern Bloom 24 (2); rank 2: Rustcap 9 (2), Mimic Vine 26 (2); rank 3: Sopor Lily 32 (1); rank 4: Snaresnap 30 (1). Buys cuttings at `guidePrice × cuttingValueFactor (0.35)` + 6 if named cultivar. |
+| **Blacksmith** — Mr. Anselm Tarr | 1 | sovereigns | Coal scuttle, 5 lumps for 5 (4 per cycle; unlimited rank). Rank 3: Fine Net 18 (1), Brass Tweezers 14 (1), Boiler overhaul +14 pressure 8 (2), Sticky Trap 7 (3). Rank 5: Pheromone Lamp 9 (3). |
+| **Graftworks** — Madame Verity Coil | 3 | coin and rare parts | Pressure-fed Heart 46 (1), Brass-leaf Weave 52 (1), Valve Stem 58 (1), Ocular Lens 48 (1). |
+| **Patron's Agent** — Lady Honoria Vane's secretary | 6 | Reknown | One commission at a time; see below. |
+| **The Fence** | 4 | illegal blooms | One seed each per cycle, 30–40 sovereigns: Whisperleaf, Gravid Pod, Emberdust Poppy, Nightshade Bloom, Broken Orchid. Buys illegal blooms only. |
+
+**Items (`items`) and effects:** Restorative Tonic −12 severity +6 vigour; Superior Tonic −22 / +12; Nutrient Feed +8 vigour; Growth Serum +10 growth; Ward Poultice −15 severity and 3 pest-free days; Show Lure +10 at the next show; Sticky Trap kills a pest for scraps; Pheromone Lamp widens the live capture band by 26 points for one attempt; Brass Trinket sells for 14; reagents are bench-only. Using any of these costs one intervention.
+
+**Patron commissions (`patron`):** at Rank 6 a card is always open, refreshed every `refreshDays` 14. Four templates, drawn by rng: Something that glows (tag `glow`, 48 sovereigns + 8 Reknown), Fragile glass (tag `glass` and bloom form ≥ 58, 44 + 9), A scent to remember (scent ≥ 75, 52 + 10), The collector's piece (rarity ≥ 5, 70 + 12). Deliver a matching living bloom-stage plant; the specimen is handed over. First commission pays 80 Workshop Insight once.
+
+**Tuning:** `shops.list.*.stock[*].price/.stock/.rankReq`, `market.*`, `trade.*`, `patron.commissions`, `items.*.desc`.
+
+---
+
+## 10. Shows, rivals, implants, the underworld
+
+### Shows (`shows`)
+
+- Opens on `state.show.nextDay`: first **Day 12**, then every 14 days (Days 12, 26, 40…). Entering happens on that day only; if the day is ended without entering, the show is recorded as missed and the next is scheduled. Entry costs `shows.entryFee[circuitIndex]` (3 / 8 / 20 / 48) and needs one living specimen in **bloom**. The specimen returns to its bay afterwards (lure flag consumed). A banned grower cannot enter.
+- **Theme** (`shows.themes`): rotates by +3 positions each show. Seven themes: Things That Glow (tag glow), Pale Fragility (glass/pale), Ember and Ash (ember/fire/soot), Soot and Shadow (dark/deep), The Scented Hour (scent ≥ 65), Freaks of Form (variegation ≥ 35), Beautiful Poisons (venom/narcotic). Each carries a bonus of 30 for a matching specimen (any one matching tag/trait; no stacking).
+- **Score** (`scorePlant`, weights in `shows.weights`): `bloomSize × 0.45 + (vigour × 0.6 + (100 − severity) × 0.4) × 0.35 + rarity × 2.0 + theme bonus (30 or 0) + cultivar 4 + min(3, variegation/20) + lure 10`. Roughly: a healthy Glass Orchid in bloom off-theme scores 64; on-theme up to 94. Modified entries gain nothing and carry scandal risk.
+- **Circuits** (`shows.circuits`): Village Fête (Rank 1, purse 18/10/5, Reknown 6/4/2, rivals ×1.0), County Show (Rank 6, 56/30/15, Reknown 14/9/5, rivals ×1.3), National Exhibition (Rank 8, 140/80/40, Reknown 30/18/10, rivals ×1.7), Royal Exhibition (Rank 10, 340/200/100, Reknown 60/38/20, rivals ×2.2). The highest circuit whose `rankReq` is met is used.
+- **Rivals** (`shows.rivalRoster`): each show every rival scores `base × circuit.rivalScale × (1 + variance × U(−1,1))`. Bases: Miss Havisham 72 ±8%, Dr. Vex 69 ±10%, The Willow Sisters 67 ±7%, Barnaby Soot 64 ±8%. Beating a rival increments its count; on reaching `beatUnlockAt` 3 (and once only), that rival sends a cutting of their signature species with their flavour line. Rival scores scale by the circuit's `rivalScale`; the rivals' own gardens are not simulated and the player's gale pollen does not reach them.
+- **Prizes:** top three get the circuit's purse and Reknown; first place additionally rolls the `rewardTable` (Lantern Bloom seed, Sopor Lily seed, Snaresnap seed, trinket, 5 coal, +4 Reknown, or a Show Lure; weights 4/3/3/3/3/2/3/2). Unplaced entries earn nothing but are seen by rivals (beating counts still apply).
+- **Scandal:** a modified entry (any implant) has `implants.scandalChance` 0.30 + `scandalExtraPerImplant` 0.10 per extra implant of being struck from the rolls: no purse or Reknown, −15 Reknown, barred for 14 days. Pure specimens are never scandalous.
+- **Tuning:** `shows.circuits[*].purse/reknown/rankReq/rivalScale/entryFee`, `shows.weights`, `shows.themes`, `rivalRoster[*].base/variance`, `beatUnlockAt`, `rewardTable`, `implants.scandal*`, `day.firstShowDay/showIntervalDays`.
+
+### Implants (`items.implant_*`, `implants.list`)
+
+| Item | Price | Effect |
+| --- | --- | --- |
+| Pressure-fed Heart | 46 | +8 vigour on fitting; ×1.10 growth per day; +0.25 steam demand. |
+| Brass-leaf Weave | 52 | +15 hardiness (up to 15% extra stress mitigation); +0.25 steam demand. |
+| Valve Stem | 58 | ×1.20 growth per day; +0.25 steam demand. |
+| Ocular Lens | 48 | The lens names the affliction at any severity; +0.25 steam demand. |
+
+Fitting costs one intervention; one of each per specimen. Any implant sets `modified = true`. Implanted plants suffer extra stress when their bed is wetter than they like (`implants.dampExtraStress` 1.0, halved per implant in code: 0.5 × count × 1.0). A grafted child of modified parents loses 5 hardiness. Implants give no show bonus — they are productivity and diagnosis tools for the Open grafter, while Pure growers keep the show ceiling and never risk scandal. This is the intended two-playstyle tension.
+
+### The underworld (`blackMarket`, `drift`)
+
+- Illegal seed is sold only by the Fence (Rank 4). Illegal plants cannot be sold at the stall; only the Fence buys them, at species `fenceMult` × guide price × quality.
+- **Heat** rises: at bloom (in `endDay`/grow) by `heatGrow` × hiding factor of the bay; on a Fence sale by `heatSale` × hiding factor. Hiding factor = `bedType.heatFactor` (Cellar 0.25, others 1.0) × `decoyFactor` 0.6 if any Decoy Bay currently holds a living legal plant. Heat decays by `heatDecay` 1.2 per day.
+- **Thresholds** (checked each night, tier = 3 if ≥ raidAt, 2 if ≥ shakedownAt, 1 if ≥ inspectorAt, else 0; action fires when the tier rises above `state.heatTier`):
+  - `inspectorAt` 25 — a warning only (journal).
+  - `shakedownAt` 50 — a man waits by the boiler: pay `ceil(Heat/2)` Reknown to launder Heat to `bribeHeatTo` 12 and gain +2 Favour, or refuse. Refusing leaves Heat where it is; a later rise to the raid tier triggers the raid. If the player cannot afford it, the button is disabled.
+  - `raidAt` 80 — lose every illegal plant, illegal seed and illegal cutting; a fine of `raidFineFraction` 25% of current sovereigns; `raidHeatTo` 15; banned from shows for `raidBanDays` 14 (shows cannot be entered while `day < showBanUntilDay`).
+- **Favour** +`favourPerSale` 4 per Fence sale (+2 per shakedown paid). Each Favour gain lowers Reknown by `reknownLossPerFavour` 0.5 (floored at 0): the two audiences dislike each other. There is no other use for Favour yet beyond standing and the bribe relationship; the ladder reserves Rank 4 for the underworld, so deeper Favour spending is future design space, not invented here.
+- Fence stock: one seed each of the five illegal species per show cycle, 30–40 sovereigns.
+- **Tuning:** `blackMarket.*`, `species.*.heatGrow/heatSale/fenceMult/corruption`, `bedTypes.cellar_bed.heatFactor`, `bedTypes.decoy_bay.decoyFactor`.
+
+---
+
+## 11. Grafting, propagation, cultivars, higher ranks
+
+- **Grafting** (`grafting`, Rank 4, `graft`): two different bays with living plants at growth ≥ 25. Child takes parent A's species and bay A; bay B is emptied; both parents are consumed. Numeric traits = average of parents + uniform jitter ±7, clamped 1–100; non-numeric trait from the stronger parent; colour text kept; tags are the union (so mechanics like `glow`, `ember`, `climber` and themes carry across); `extraTags` carries the union too. Rarity = max(rarities) + 1 if the species differ, +1 more at Rank 10 (`legendary`), capped at 7. Name = prefix + suffix from `namePrefixes`/`nameSuffixes`, re-rolled if already in use. Child starts at growth 10, vigour 72, named cultivar `{name, parents, generation}`. A cultivar sells for ×1.25 market quality, scores +4 at shows, can be auctioned at Rank 10, and can be cut/sold/planted like any cutting. First successful graft pays 60 Workshop Insight once. Costs one intervention.
+- **Cuttings** (from the start): living specimen at growth ≥ 25; costs one intervention, parent loses 4 vigour (never below 1); produces `{species, traits, cultivar?, extraTags?}` in `state.cuttings` (plantable as a seedling at growth 20, or sellable to Old Pell).
+- **Propagation** (`unlocks.propagation` Rank 7): Collect seed from a living bloom-stage plant (one intervention) → seed packet with traits jittered ±4, cultivar name and extra tags inherited. Seeds (collected or bought) plant as a cutting-stage plant at growth 4. First planting of a species pays the 200 new-species award once per species (the starting Glass Orchid is marked as already known; the two starting seed packets are not).
+- **Wardian case** (Rank 8): ships a legal bloom plant for ×1.6 market value, no glut; first shipment pays 80 Workshop Insight once.
+- **Auction house** (Rank 10): named cultivars ×1.25 value and ×1.25 market Insight; shows only for cultivars.
+- **Annexe and apprentice** (Rank 9): bays 5–8 become buildable; the apprentice waters any bay below moisture floor − 10 by +16 each night (no intervention cost; before the night toll and before affliction checks).
+- **Legendary hybridisation** (Rank 10): +1 rarity on every graft.
+
+**Tuning:** `grafting.*`, `unlocks.*`, `species.*.guidePrice`, `market.wardianMult/auctionMult`, `insight.workshop.*`.
+
+---
+
+## 12. The Ladder — Insight, ranks and decay
+
+Numbers in `insight` and `ranks`. Insight is never spent and never falls. Rank = the highest rank whose threshold is met.
+
+| Rank | Name | At | Opens (as implemented) |
+| --- | --- | --- | --- |
+| 1 | Fenhand | 0 | Two Glass Bays, the brass lens, hygrometer and tell-tale dial; watering, misting and stoking; the market stall, the Seedsman's common packets, the Apothecary and coal from the Blacksmith; the village fête. |
+| 2 | Seedkeeper | 300 | The price board; rarer slips at the Seedsman and cuttings trade. |
+| 3 | Apprentice Cultivator | 900 | Nutrients and superior tonics at the Apothecary; the Blacksmith's tool rack (net, tweezers, sticky traps, overhaul); the Graftworks (implants). |
+| 4 | Journeyman Grower | 1,950 | The grafting bench; the third and fourth bays; the Cellar — black market, Fence, Cellar and Decoy bays. |
+| 5 | Graftsmith | 3,900 | The steam pressure budget and boiler valves; the workshop bench (crafting). |
+| 6 | Hothouse Artisan | 7,200 | The County Show; the Patron's Agent and commissions. |
+| 7 | Master Cultivator | 12,600 | Propagation (own seed); Fungal Bed, Ember Frame, Ward Bed. |
+| 8 | Wardian Adept | 21,000 | The Wardian case; Bog Tank, Arboreal Cage. |
+| 9 | Curator | 34,000 | The annexe (bays 5–8) and the apprentice. |
+| 10 | Greenwright | 54,000 | Legendary hybridisation (+1 rarity on grafts); the auction house. |
+
+**Where the table came from and where it was reconciled with the milestone brief.** The user's ladder puts the lens at Rank 3, the boiler and second bed at Rank 4 and the show at Rank 6. The milestone brief requires M1 (before any ranking) to include the diagnosis instruments and the full investigate loop, start with two Glass Bays, and M2 requires a fortnightly show. Reconciled as follows: instruments and the opening two Glass Bays are Rank 1 (M1 DoD wins); the *steam pressure budget*, valves and the workshop bench arrive at Rank 5 as the ladder says; "a second bed" becomes bays 3–4 at Rank 4; "the show" at Rank 6 becomes the County circuit, while the village fête runs from Rank 1; the diagnosis *lens* is present from start, and Rank 3's "naming the problem" is expressed through the Ocular Lens implant at the Graftworks and superior tonics/nutrients; coal is sold by the Blacksmith from Rank 1 (not gated behind Rank 3) so a grower can never soft-lock without heat in a frost. Rank 4 carries the black market as the core design requires (the ladder's own Rank 4 is Journeyman Grower). These are deliberate, documented deviations, not code drift.
+
+**Sources of Insight (all values in `insight.*`):**
+
+| Channel | Event | Base | Multiplier / notes | Decay key |
+| --- | --- | --- | --- | --- |
+| Cultivation | Correct diagnosis (first matching treatment of an episode) | 15 common, 60 obscure | ×2 if severity < `earlySeverityMax` 25 when treated; ×`learnedFactor` 0.1 once species is Learned | `dx:<species>:<cause>` |
+| Cultivation | Treatment carried through (severity returns to 0) | 20 | × learned factor; increments `learned[species]` | `rx:<species>` |
+| Cultivation | Rescue (vigour was below 20, reaches 45 alive) | 80 + 20 per day at risk | — | `rescue:<species>` |
+| Cultivation | First bloom of a species | 150 | once per species, never decays | `bloom:<species>` (once) |
+| Cultivation | New species planted | 200 | once per species (starting orchid pre-marked) | `species:<id>` (once) |
+| Market | Sale at stall / Wardian / auction | `20 × (price ÷ guide)²` | ×1.25 for auction; decays per species; a glut lowers price and therefore XP automatically | `sale:<species>` |
+| Workshop | First dealings with a keeper | 100 | once per keeper | `merchant:<keeper>` (once) |
+| Workshop | New bed type built for the first time | 60 | once per type | `structure:<type>` (once) |
+| Workshop | New Codex pest species caught alive | 25 | once per pest | `codex:<pest>` (once) |
+| Workshop | New recipe made for the first time | 60 | once per recipe | `recipe:<id>` (once) |
+| Workshop | First graft | 60 | once | `graft:first` (once) |
+| Workshop | First Wardian shipment | 80 | once | `shipment:first` (once) |
+| Workshop | First patron commission delivered | 80 | once | `commission:first` (once) |
+
+**Decay rule:** for repeatable keys, factor = `max(minimumFactor 0.1, repeatedAwardFactor 0.5 ^ previousPaidCount)`; xp = round(base × multipliers × factor). So second payment is half, third quarter, and never below 10%. Once-only keys are tracked in `state.flags.once` and pay nothing further.
+
+**Learned rule:** `learned[species]` counts treatment successes; at `learnedAfter` 3 or more, diagnosis and treatment awards for that species are ×`learnedFactor` 0.1. (Rescue, bloom, sale and breed breadth remain worthwhile.) This is the "move on to new species" pressure.
+
+**Nothing routine pays:** watering a healthy plant, buying, rebuilding a known bed type and instruments pay 0. No action grants XP by itself.
+
+**Anti-stall:** every rank above 1 has at least three independent routes and at least one that does not depend on the previous rank's unlock:
+- Rank 2 (300): first bloom 150 + first diagnosis 15–60 + treatment 20 + Codex 25 each + first-keeper 100 + any market sale.
+- Rank 3 (900): new species 200 each, market sales, further Codex entries, first structure 60, treatments, rescues, first commissions only later.
+- Rank 4 (1,950): Codex/crafting not yet open, but market sales (including Wardian later), new species, rescues, first bloom of every species, market glut-free species rotation, grafts not yet needed.
+- Rank 5 (3,900): market sales with cultivar? (grafting already open at 4), new recipes 60 after 5, new structures, Codex, patron not yet; grafting itself pays 60 and creates higher-quality sales.
+- Rank 6+ (7,200+): patron commissions 80, new recipes/structures/codex, Wardian later, scaling market XP from higher-quality cultivars, plus the earlier routes. No single gate (Reknown, a shop, a species) is required to progress; Reknown is never needed to earn Insight.
+
+**Tuning:** `ranks[*].at`, `unlocks.*`, `insight.*`.
+
+---
+
+## 13. Save format
+
+```
+schema: 1                       save.schema; mismatches are ignored
+rngState                        mulberry32 state (continue the same random stream)
+day, weather, weatherPlan[]     clock & forecast
+actionsUsed
+coins, reknown, heat, favour, heatTier, pendingShakedown, showBanUntilDay
+boiler {pressure, coal, valve}
+beds[] { id, type, plant | null }
+plant { id, species, traits{}, moisture, humidity, warmth, severity, cause, lastCause, mimicCause,
+        vigour, growth, bloomed, dead, deathDay, riskDays, diagnosedEpisode, episodeActive,
+        pests[], implants[], modified, lure, wardDays, cultivar, extraTags, plantedDay }
+nextPlantId
+insight { total, byChannel{cultivation,market,workshop}, log[] }
+awards{}, learned{}, flags{once{}, merchantTiers{}, structures{}, recipes{}}
+seeds[], cuttings[]             [{species, traits, cultivar?, extraTags?}]
+inventory { items{} }, parts{}, tools{net, tweezers, master_lens}
+codex { pests{ id: {seen, live} } }
+shop { rel{}, stock{}, restockDay }
+show { nextDay, index, themeIndex, lastResult, rivalWins{} }
+patron { commission, index, offeredDay, deadlineDay } | null
+glut{}, journal[], stats{}, pendingRankUp
+```
+
+`state.js#migrate` fills missing fields defensively and returns null on schema mismatch or malformed data. Two windows open on the same save would overwrite each other (last write wins); there is no cross-tab locking.
+
+---
+
+## 14. Testing and verification
+
+- **31 Node tests** (`tests/rules.test.mjs`, run `npm test` or `node --test tests/rules.test.mjs`): see README for the list.
+- **Browser playthrough (verified during the build, via the agent browser against a local static server):** a fresh game loaded (`fair, fair, fog`), instruments read lens/hygrometer/dial text, two actions per day, capture timing bar produced a live Glass Midge (+25 Insight, phosphorescent dust, Codex page), the orchid reached bloom on Day 11, a Soot Moth and another midge arrived, and on Day 12 the Show view accepted the orchid (score 64.1, third place: 5 sovereigns, +2 Reknown). Higher-rank flows were exercised by raising Insight: building Glass/Ember Frame/Cellar/Bog/Arboreal beds via the modal, buying from every keeper, crafting five recipes, grafting Glass Orchid × Emberfern → “Solwrithe”, fitting Heart and Eye implants, selling an Emberdust Poppy to the Fence (+188 sovereigns, Heat 16, Favour 4, Reknown −2), the shakedown banner and paying 26 Reknown, a raid (confiscation, 250 fine, ban until Day 28), and a Patron commission delivery (+48 sovereigns, +8 Reknown, +80 Insight). No page errors were recorded in these runs.
+- The shipped local save in any particular browser is irrelevant to other players; saves are per-origin.
+
+---
+
+## 15. Honest limitations and future work
+
+- **M6 is Canvas 2D, not Three.js first-person 3D** (see §2).
+- Sopor Lily's "stuns the player", Snaresnap eating cuttings/apprentices, and Gravid Pod's self-sowing are flavour only.
+- Gale pollen only drifts between the player's adjacent bays; rivals' gardens are not simulated.
+- Favour accumulates and sways Reknown but has no separate market yet (the brief's Fence accepts illegal blooms directly; no separate Favour shop is invented).
+- Keepers have relationship meters and wants but no tiered stock unlocks beyond rank and restock limits.
+- Reknown is spent only on shakedown bribes; there are no vanity purchases beyond trinkets.
+- The online copy is static GitHub Pages; there is no cloud save, no leaderboard and no multiplayer in the shipped game. Options for asynchronous multiplayer are explored separately in `MULTIPLAYER_OPTIONS.md`.
