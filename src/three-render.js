@@ -1,0 +1,473 @@
+// Three.js conservatory room. Same public interface as the painted Canvas 2D
+// ConservatoryRenderer (constructor(canvas, config), draw(state, selected, t),
+// bedAt(clientX, clientY)) so ui.js can swap it in and fall back if WebGL fails.
+// The room is a 3D diorama: iron-and-glass apse, real potted plants built by
+// the close-up model builders, a riveted boiler, lamps, weather and PBR lighting.
+
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import * as R from './rules.js';
+import { buildScene } from './closeup3d.js';
+import { environmentTexture, faceSceneToGroup, disposeGroup, glowTexture, softDiscTexture } from './three-fx.js';
+
+const VW = 1120, VH = 640;
+const TAU = Math.PI * 2;
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+const WEATHER_LOOK = {
+  fair: { key: 2.45, keyCol: 0xffdfb4, hemi: 0.56, fill: 0.5, rim: 1.4, fog: null, exposure: 1.05, dust: 0.34, rain: 0, snow: 0, fire: 1.0, lamp: 1.0 },
+  heatwave: { key: 3.15, keyCol: 0xffb469, hemi: 0.64, fill: 0.42, rim: 1.9, fog: [0xa8602a, 0.011], exposure: 1.13, dust: 0.26, rain: 0, snow: 0, fire: 0.9, lamp: 0.85 },
+  frost: { key: 1.95, keyCol: 0xd3e6ff, hemi: 0.52, fill: 0.72, rim: 1.15, fog: [0xb8cad7, 0.015], exposure: 1.0, dust: 0.2, rain: 0, snow: 1, fire: 1.15, lamp: 1.15 },
+  storm: { key: 1.45, keyCol: 0x9fb7d4, hemi: 0.44, fill: 0.62, rim: 0.9, fog: [0x1a2029, 0.019], exposure: 0.94, dust: 0.12, rain: 1, snow: 0, fire: 1.25, lamp: 1.25 },
+  fog: { key: 1.85, keyCol: 0xf0dcb8, hemi: 0.6, fill: 0.5, rim: 0.9, fog: [0xb8b096, 0.026], exposure: 0.98, dust: 0.18, rain: 0, snow: 0, fire: 1.0, lamp: 1.0 },
+  smog: { key: 1.65, keyCol: 0xd7ad76, hemi: 0.48, fill: 0.42, rim: 0.8, fog: [0x6f6047, 0.03], exposure: 0.96, dust: 0.14, rain: 0, snow: 0, fire: 1.05, lamp: 0.8 },
+  gale: { key: 1.9, keyCol: 0xbfd0dc, hemi: 0.52, fill: 0.6, rim: 1.3, fog: [0x80979d, 0.014], exposure: 0.98, dust: 0.62, rain: 0.4, snow: 0, fire: 1.1, lamp: 1.0 },
+};
+
+function rnd(i) { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+function mixHex(a, b, t) {
+  const A = parseInt(a.replace('#', ''), 16), B = parseInt(b.replace('#', ''), 16);
+  const r = Math.round(lerp((A >> 16) & 255, (B >> 16) & 255, t)), g = Math.round(lerp((A >> 8) & 255, (B >> 8) & 255, t)), bl = Math.round(lerp(A & 255, B & 255, t));
+  return `rgb(${r},${g},${bl})`;
+}
+
+// ---------- procedural textures ----------
+function makeSkyTexture(weatherId, cfg) {
+  const w = cfg.weather.types[weatherId] || {};
+  const W = 1024, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const top = w.skyTop || '#27333a', low = w.skyLow || '#b78f56';
+  const grd = g.createLinearGradient(0, 0, 0, H);
+  grd.addColorStop(0, top); grd.addColorStop(0.58, mixHex(top, low, 0.55)); grd.addColorStop(1, low);
+  g.fillStyle = grd; g.fillRect(0, 0, W, H);
+  const dark = weatherId === 'storm' || weatherId === 'smog' || weatherId === 'gale';
+  // sun or moon
+  const sx = weatherId === 'heatwave' ? 620 : 700, sy = weatherId === 'heatwave' ? 135 : 150, sr = weatherId === 'heatwave' ? 54 : 34;
+  const sunCol = weatherId === 'heatwave' ? '255,190,96' : weatherId === 'frost' || weatherId === 'storm' ? '205,222,242' : '255,226,164';
+  const halo = g.createRadialGradient(sx, sy, 0, sx, sy, sr * 5.5);
+  halo.addColorStop(0, `rgba(${sunCol},${dark ? 0.24 : 0.62})`); halo.addColorStop(0.3, `rgba(${sunCol},${dark ? 0.1 : 0.25})`); halo.addColorStop(1, `rgba(${sunCol},0)`);
+  g.fillStyle = halo; g.fillRect(sx - sr * 6, sy - sr * 6, sr * 12, sr * 12);
+  g.fillStyle = `rgba(${sunCol},${dark ? 0.5 : 0.92})`; g.beginPath(); g.arc(sx, sy, sr, 0, TAU); g.fill();
+  if (weatherId === 'fair' || weatherId === 'gale') { g.fillStyle = 'rgba(40,48,50,0.28)'; g.beginPath(); g.arc(sx - 20, sy - 6, sr * 0.86, 0, TAU); g.fill(); } // soft crescent eclipse
+  // clouds: layered soft ellipses
+  const clouds = weatherId === 'storm' ? 20 : weatherId === 'heatwave' ? 4 : weatherId === 'fair' ? 10 : weatherId === 'frost' ? 9 : 13;
+  for (let i = 0; i < clouds; i++) {
+    const cx = rnd(i + 1.3) * W, cy = 40 + rnd(i + 9.1) * 250, rx = 70 + rnd(i + 4.7) * 150, ry = 18 + rnd(i + 7.7) * 30;
+    const col = weatherId === 'heatwave' ? '255,214,150' : weatherId === 'frost' ? '220,231,243' : '235,226,208';
+    const alpha = weatherId === 'storm' ? 0.24 + rnd(i + 2) * 0.22 : weatherId === 'gale' ? 0.16 + rnd(i + 2) * 0.14 : 0.1 + rnd(i + 2) * 0.12;
+    for (let k = 0; k < 4; k++) {
+      const dx = (rnd(i * 7 + k) - 0.5) * rx * 1.2, dy = (rnd(i * 11 + k) - 0.5) * ry, r = ry * (1.2 + rnd(i * 3 + k) * 0.8);
+      const cg = g.createRadialGradient(cx + dx, cy + dy, 0, cx + dx, cy + dy, r * 2.4);
+      cg.addColorStop(0, `rgba(${col},${alpha})`); cg.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = cg; g.save(); g.translate(cx + dx, cy + dy); g.scale(1, 0.38); g.translate(-(cx + dx), -(cy + dy)); g.beginPath(); g.arc(cx + dx, cy + dy, r * 2.4, 0, TAU); g.fill(); g.restore();
+    }
+  }
+  // hazy horizon veil for fog/smog
+  if (weatherId === 'fog' || weatherId === 'smog') { const vg = g.createLinearGradient(0, 220, 0, H); vg.addColorStop(0, 'rgba(200,190,160,0)'); vg.addColorStop(0.6, 'rgba(200,190,160,0.34)'); vg.addColorStop(1, 'rgba(190,180,150,0.16)'); g.fillStyle = vg; g.fillRect(0, 200, W, H - 200); }
+  // distant hills in three receding silhouettes
+  const layers = [[0.56, 0.55], [0.66, 0.72], [0.76, 0.86]];
+  layers.forEach(([base, dk], li) => {
+    g.beginPath(); g.moveTo(0, H);
+    for (let x = 0; x <= W; x += 16) { const y = H * base + Math.sin(x * 0.007 + li * 2.4) * (22 - li * 4) + Math.sin(x * 0.021 + li) * 9; g.lineTo(x, y); }
+    g.lineTo(W, H); g.closePath();
+    const col = mixHex(low, '#0c0a09', dk);
+    g.fillStyle = col; g.fill();
+    if (weatherId === 'frost') { g.strokeStyle = 'rgba(225,236,245,0.35)'; g.lineWidth = 2; g.stroke(); }
+  });
+  // a few bare tree silhouettes on the nearest ridge
+  for (let i = 0; i < 6; i++) {
+    const tx = 90 + i * 165 + rnd(i + 5) * 60, baseY = H * 0.77, th = 34 + rnd(i + 1) * 34;
+    g.strokeStyle = `rgba(10,8,7,${0.52 + rnd(i) * 0.25})`; g.lineWidth = 2.2; g.beginPath(); g.moveTo(tx, baseY); g.lineTo(tx + (rnd(i + 2) - 0.5) * 10, baseY - th); g.stroke();
+    for (let b = 0; b < 4; b++) { g.lineWidth = 1.3; g.beginPath(); g.moveTo(tx, baseY - th * (0.45 + b * 0.13)); g.lineTo(tx + (rnd(i * 3 + b) - 0.5) * 42, baseY - th * (0.72 + b * 0.1)); g.stroke(); }
+  }
+  // light tint over everything for unity with UI
+  g.fillStyle = 'rgba(18,13,9,0.10)'; g.fillRect(0, 0, W, H);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeTileTexture() {
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+  g.fillStyle = '#0d0b09'; g.fillRect(0, 0, S, S);
+  const cols = ['#1e1915', '#231c17', '#191512', '#211a15', '#1b1612', '#261e18'];
+  const n = 4, sz = S / n;
+  for (let i = -1; i <= n; i++) for (let j = -1; j <= n; j++) {
+    const cx = (i + (j % 2 ? 0.5 : 0)) * sz, cy = j * sz * 0.5;
+    g.fillStyle = cols[Math.abs(i * 3 + j * 5) % cols.length];
+    g.beginPath(); g.moveTo(cx, cy - sz * 0.5); g.lineTo(cx + sz * 0.5, cy); g.lineTo(cx, cy + sz * 0.5); g.lineTo(cx - sz * 0.5, cy); g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(7,5,4,0.9)'; g.lineWidth = 3; g.stroke();
+    g.strokeStyle = 'rgba(236,203,136,0.055)'; g.lineWidth = 1; g.beginPath(); g.moveTo(cx, cy - sz * 0.5 + 2); g.lineTo(cx + sz * 0.5 - 2, cy); g.stroke();
+  }
+  for (let i = 0; i < 900; i++) { const x = rnd(i) * S, y = rnd(i + 50) * S, a = 0.012 + rnd(i + 99) * 0.018; g.fillStyle = i % 3 ? `rgba(235,210,170,${a})` : `rgba(0,0,0,${a * 1.3})`; g.fillRect(x, y, 1 + rnd(i + 2) * 2, 1 + rnd(i + 4) * 2); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(7, 4.5); tex.anisotropy = 4;
+  return tex;
+}
+
+function makeDialTexture() {
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+  const grd = g.createRadialGradient(110, 95, 10, 128, 128, 126); grd.addColorStop(0, '#f6ecd2'); grd.addColorStop(0.75, '#d9c39a'); grd.addColorStop(1, '#8c7449');
+  g.fillStyle = grd; g.beginPath(); g.arc(128, 128, 122, 0, TAU); g.fill();
+  g.strokeStyle = '#2a1f14'; g.lineWidth = 4; g.beginPath(); g.arc(128, 128, 108, 0, TAU); g.stroke();
+  for (let i = 0; i <= 20; i++) { const a = Math.PI * 0.82 + (i / 20) * Math.PI * 1.36; const r0 = i % 5 === 0 ? 82 : 92, r1 = 102; g.lineWidth = i % 5 === 0 ? 4 : 2; g.beginPath(); g.moveTo(128 + Math.cos(a) * r0, 128 + Math.sin(a) * r0); g.lineTo(128 + Math.cos(a) * r1, 128 + Math.sin(a) * r1); g.stroke(); }
+  g.fillStyle = '#3c2c1b'; g.font = 'bold 22px Georgia, serif'; g.textAlign = 'center'; g.fillText('STEAM', 128, 176);
+  g.font = '13px Georgia, serif'; g.fillStyle = '#6a5335'; g.fillText('lbs / sq in', 128, 194);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; return tex;
+}
+
+// ---------- static room construction ----------
+function tube(points, radius, mat, segments = 24) {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+  const geo = new THREE.TubeGeometry(curve, segments, radius, 6, false);
+  const m = new THREE.Mesh(geo, mat); m.castShadow = false; m.receiveShadow = false; return m;
+}
+function arcPoints(cx, cy, z, r, a0, a1, n = 40) { const p = []; for (let i = 0; i <= n; i++) { const a = lerp(a0, a1, i / n); p.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, z]); } return p; }
+
+function buildRoomEnvironment(scene, config, refs) {
+  const iron = new THREE.MeshStandardMaterial({ color: 0x211c18, metalness: 0.82, roughness: 0.44, envMapIntensity: 0.7 });
+  const ironWarm = new THREE.MeshStandardMaterial({ color: 0x3a2c1e, metalness: 0.78, roughness: 0.4, envMapIntensity: 0.9, emissive: 0x130b04, emissiveIntensity: 0.5 });
+  const brass = new THREE.MeshStandardMaterial({ color: 0xb9914c, metalness: 0.9, roughness: 0.28, envMapIntensity: 1.1 });
+  const brassDark = new THREE.MeshStandardMaterial({ color: 0x6f562d, metalness: 0.85, roughness: 0.36, envMapIntensity: 0.9 });
+  const stone = new THREE.MeshStandardMaterial({ color: 0xb0a69b, metalness: 0.12, roughness: 0.52, envMapIntensity: 0.3, map: makeTileTexture() });
+  const room = new THREE.Group(); scene.add(room); refs.room = room;
+
+  // polished tiled floor
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(42, 26), stone);
+  floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, 0); floor.receiveShadow = true; room.add(floor);
+  // low panelled apse wall under the glass
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x1a1f1b, roughness: 0.62, metalness: 0.22, envMapIntensity: 0.55 });
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(10.9, 1.72, 0.34), wallMat); plinth.position.set(0, 0.86, -3.62); plinth.receiveShadow = true; plinth.castShadow = true; room.add(plinth);
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.075, 0.48), brassDark); rail.position.set(0, 1.71, -3.58); room.add(rail);
+  for (let i = -5; i <= 5; i++) {
+    const px = i * 1.06;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.52, 0.06), i % 2 === 0 ? brassDark : ironWarm); post.position.set(px, 0.86, -3.43); room.add(post);
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.2, 0.035), new THREE.MeshStandardMaterial({ color: 0x202a24, roughness: 0.55, metalness: 0.25, envMapIntensity: 0.55 }));
+    if (i < 5) { panel.position.set(px + 0.53, 0.86, -3.445); room.add(panel); }
+  }
+  // base skirting reflectors on the floor line
+  const dustcap = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.09, 0.1), brass); dustcap.position.set(0, 0.02, -3.43); room.add(dustcap);
+
+  // iron-and-glass apse tracery
+  const Z = -3.5, CY = 1.68, RAD = 4.86;
+  room.add(tube(arcPoints(0, CY, Z, RAD, 0, Math.PI, 56), 0.075, iron, 64));
+  room.add(tube(arcPoints(0, CY, Z, RAD - 0.95, 0.08, Math.PI - 0.08, 44), 0.038, ironWarm, 48));
+  room.add(tube(arcPoints(0, CY, Z, RAD - 2.15, 0.14, Math.PI - 0.14, 36), 0.034, ironWarm, 40));
+  room.add(tube(arcPoints(0, CY, Z, 1.9, 0.2, Math.PI - 0.2, 28), 0.032, ironWarm, 32));
+  for (const sx of [-5.36, 5.36]) {
+    const side = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.11, CY + 0.1, 12), iron); side.position.set(sx, (CY + 0.1) / 2, Z); side.castShadow = true; room.add(side);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 10), brassDark); cap.position.set(sx, CY + 0.05, Z); room.add(cap);
+  }
+  for (const x of [-4.05, -2.72, -1.36, 0, 1.36, 2.72, 4.05]) {
+    const topY = CY + Math.sqrt(Math.max(0, RAD * RAD - x * x));
+    room.add(tube([[x, CY, Z], [x, topY, Z]], x === 0 ? 0.04 : 0.032, x === 0 ? brassDark : iron, 8));
+  }
+  for (const y of [2.95, 4.1, 5.05]) { const hw = Math.sqrt(Math.max(0, RAD * RAD - (y - CY) * (y - CY))); if (hw > 0.4) room.add(tube([[-hw, y, Z], [hw, y, Z]], 0.03, iron, 2)); }
+  // short gilded finials at the crown
+  const crown = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 12), brass); crown.position.set(0, CY + RAD, Z); room.add(crown);
+  const finial = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.42, 12), brass); finial.position.set(0, CY + RAD + 0.27, Z); room.add(finial);
+
+  // ---- pendant lamps ----
+  refs.lamps = [];
+  const lampPositions = [[-3.95, 4.85, -0.95, 1.0], [2.55, 4.95, -1.25, 0.95], [-0.55, 5.15, -2.15, 0.75]];
+  lampPositions.forEach(([lx, ly, lz, sc], idx) => {
+    const g = new THREE.Group(); g.position.set(lx, ly, lz); room.add(g);
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 7.3 - ly, 6), brassDark); rod.position.y = (7.3 - ly) / 2 + 0.17 * sc; g.add(rod);
+    const shadeMat = new THREE.MeshStandardMaterial({ color: idx === 1 ? 0x24382f : 0x2d2a20, metalness: 0.7, roughness: 0.36, envMapIntensity: 0.9, side: THREE.DoubleSide });
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.36 * sc, 0.28 * sc, 24, 1, true), shadeMat); shade.position.y = 0.03; g.add(shade);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.07 * sc, 0.09 * sc, 0.1 * sc, 16), brass); collar.position.y = 0.18 * sc; g.add(collar);
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe2a8, toneMapped: false });
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.105 * sc, 16, 12), bulbMat); bulb.position.y = -0.04; g.add(bulb);
+    const sprMat = new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(1.0, 0.72, 0.36), blending: THREE.AdditiveBlending, transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false });
+    const spr = new THREE.Sprite(sprMat); spr.position.y = -0.03; spr.scale.setScalar(1.12 * sc); g.add(spr);
+    const light = new THREE.PointLight(0xffbd72, 10.5 * sc, 9, 1.8); light.position.y = -0.1; g.add(light);
+    refs.lamps.push({ light, spr, bulbMat, base: 10.5 * sc, baseOp: 0.62, phase: idx * 2.1 });
+  });
+
+  // ---- boiler ----
+  const boiler = new THREE.Group(); boiler.position.set(4.95, 0, -1.85); boiler.rotation.y = -0.27; boiler.scale.setScalar(1.08); room.add(boiler); refs.boiler = boiler;
+  const steel = new THREE.MeshStandardMaterial({ color: 0x2c3439, metalness: 0.86, roughness: 0.34, envMapIntensity: 1.0 });
+  const steelDark = new THREE.MeshStandardMaterial({ color: 0x1b2024, metalness: 0.8, roughness: 0.42, envMapIntensity: 0.85 });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.22, 1.02), steelDark); base.position.y = 0.11; base.castShadow = true; base.receiveShadow = true; boiler.add(base);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.53, 0.56, 1.6, 40, 1), steel); body.position.y = 1.02; body.castShadow = true; body.receiveShadow = true; boiler.add(body);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.53, 32, 16, 0, TAU, 0, Math.PI / 2), steel); dome.scale.y = 0.62; dome.position.y = 1.82; dome.castShadow = true; boiler.add(dome);
+  for (const y of [0.36, 0.92, 1.48]) { const band = new THREE.Mesh(new THREE.TorusGeometry(0.555, 0.028, 10, 56), brass); band.rotation.x = Math.PI / 2; band.position.y = y; boiler.add(band); }
+  for (let i = 0; i < 14; i++) { const a = (i / 14) * TAU; for (const y of [0.66, 1.22]) { const rv = new THREE.Mesh(new THREE.SphereGeometry(0.033, 8, 6), brass); rv.position.set(Math.sin(a) * 0.553, y, Math.cos(a) * 0.553); boiler.add(rv); } }
+  // firebox door & glow
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.1), brassDark); doorFrame.position.set(0, 0.56, 0.54); boiler.add(doorFrame);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.31, 0.06), steelDark); door.position.set(0, 0.56, 0.59); boiler.add(door);
+  refs.fireMat = new THREE.MeshBasicMaterial({ color: 0xff8a30, toneMapped: false });
+  for (let i = 0; i < 4; i++) { const bar = new THREE.Mesh(new THREE.BoxGeometry(0.037, 0.27, 0.035), refs.fireMat); bar.position.set(-0.15 + i * 0.1, 0.56, 0.628); boiler.add(bar); }
+  const fireSprMat = new THREE.SpriteMaterial({ map: glowTexture(), color: new THREE.Color(1.0, 0.42, 0.13), blending: THREE.AdditiveBlending, transparent: true, opacity: 0.6, depthWrite: false, toneMapped: false });
+  refs.fireSpr = new THREE.Sprite(fireSprMat); refs.fireSpr.position.set(0, 0.56, 0.72); refs.fireSpr.scale.setScalar(1.25); boiler.add(refs.fireSpr);
+  refs.fireLight = new THREE.PointLight(0xff7a2c, 9, 6.5, 1.9); refs.fireLight.position.set(0, 0.6, 1.0); boiler.add(refs.fireLight);
+  // pressure gauge
+  const gaugeFace = new THREE.Mesh(new THREE.CircleGeometry(0.185, 40), new THREE.MeshBasicMaterial({ map: makeDialTexture(), toneMapped: false })); gaugeFace.position.set(0, 1.38, 0.57); boiler.add(gaugeFace);
+  const gaugeRim = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.025, 10, 48), brass); gaugeRim.position.set(0, 1.38, 0.585); boiler.add(gaugeRim);
+  const needlePivot = new THREE.Group(); needlePivot.position.set(0, 1.38, 0.595); boiler.add(needlePivot);
+  const needle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.145, 0.012), new THREE.MeshBasicMaterial({ color: 0x1c120b, toneMapped: false })); needle.position.y = 0.058; needlePivot.add(needle);
+  const hub = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 8), brass); hub.position.z = 0.012; needlePivot.add(hub);
+  refs.needle = needlePivot;
+  // pipes and capper
+  boiler.add(tube([[0.33, 1.95, 0], [0.45, 2.35, -0.25], [0.7, 2.58, -0.7], [1.4, 2.62, -1.0], [2.6, 2.62, -1.0]], 0.045, brass, 32));
+  boiler.add(tube([[-0.35, 1.2, -0.2], [-0.62, 1.3, -0.3], [-0.7, 2.1, -0.5], [-0.95, 2.62, -0.9]], 0.036, brassDark, 24));
+  boiler.add(tube([[0.22, 2.0, 0.1], [0.5, 2.4, 0.1], [0.85, 2.48, 0.0]], 0.028, brass, 20));
+  const whistle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, 0.16, 14), brass); whistle.position.set(0.88, 2.53, 0.0); boiler.add(whistle);
+  for (const [x, y, z] of [[-0.4, 0.2, 0.44], [0.4, 0.2, 0.44]]) { const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 6), brassDark); bolt.position.set(x, y, z); boiler.add(bolt); }
+
+  // long low brass instrument rail on the back wall for Victorian flavour
+  const railBar = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.06, 0.08), brassDark); railBar.position.set(-2.55, 1.94, -3.35); room.add(railBar);
+  for (const x of [-4.05, -2.55, -1.05]) { const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.06), brassDark); bracket.position.set(x, 1.83, -3.37); room.add(bracket); }
+  // glass cloche and brass watering can silhouette on the left plinth top
+  const cloche = new THREE.Group(); cloche.position.set(-4.45, 1.78, -3.2); room.add(cloche);
+  const domeGlass = new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 12, 0, TAU, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xbfd4cf, transparent: true, opacity: 0.22, roughness: 0.08, metalness: 0.1, envMapIntensity: 1.4 })); domeGlass.position.y = 0.0; cloche.add(domeGlass);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), brass); knob.position.y = 0.235; cloche.add(knob);
+}
+
+function buildParticleSystems(scene, refs) {
+  // dust motes
+  const N = 190, pos = new Float32Array(N * 3), phases = [];
+  for (let i = 0; i < N; i++) { pos[i * 3] = (rnd(i) - 0.5) * 12; pos[i * 3 + 1] = 0.4 + rnd(i + 11) * 5.4; pos[i * 3 + 2] = -3.2 + rnd(i + 23) * 6.0; phases.push(rnd(i + 51) * TAU); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const dust = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffd28c, size: 0.038, map: glowTexture(), transparent: true, opacity: 0.42, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }));
+  scene.add(dust); refs.dust = dust; refs.dustBase = pos.slice(); refs.dustPhases = phases;
+  // rain
+  const RN = 650, rpos = new Float32Array(RN * 3), rsp = [];
+  for (let i = 0; i < RN; i++) { rpos[i * 3] = (rnd(i + 2) - 0.5) * 13; rpos[i * 3 + 1] = rnd(i + 9) * 8; rpos[i * 3 + 2] = -3.8 + rnd(i + 17) * 7.2; rsp.push(5.5 + rnd(i + 31) * 4); }
+  const rgeo = new THREE.BufferGeometry(); rgeo.setAttribute('position', new THREE.BufferAttribute(rpos, 3));
+  const rain = new THREE.Points(rgeo, new THREE.PointsMaterial({ color: 0xb8d5e6, size: 0.042, map: glowTexture(), transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false })); rain.visible = false; scene.add(rain); refs.rain = rain; refs.rainSpeeds = rsp;
+  // snow
+  const SN = 420, spos = new Float32Array(SN * 3), sph = [];
+  for (let i = 0; i < SN; i++) { spos[i * 3] = (rnd(i + 4) - 0.5) * 13; spos[i * 3 + 1] = rnd(i + 13) * 8; spos[i * 3 + 2] = -3.8 + rnd(i + 29) * 7.4; sph.push(rnd(i + 43) * TAU); }
+  const sgeo = new THREE.BufferGeometry(); sgeo.setAttribute('position', new THREE.BufferAttribute(spos, 3));
+  const snow = new THREE.Points(sgeo, new THREE.PointsMaterial({ color: 0xf2f7ff, size: 0.07, map: glowTexture(), transparent: true, opacity: 0.8, depthWrite: false, sizeAttenuation: true, toneMapped: false })); snow.visible = false; scene.add(snow); refs.snow = snow; refs.snowPhases = sph;
+}
+
+function bayLayout(n) {
+  if (n <= 1) return [{ x: -1.55, z: -0.1, s: 0.94 }];
+  if (n === 2) return [{ x: -2.35, z: -0.15, s: 0.88 }, { x: 0.82, z: -0.15, s: 0.88 }];
+  if (n === 3) return [{ x: -3.05, z: -0.2, s: 0.78 }, { x: -0.85, z: -0.2, s: 0.78 }, { x: 1.35, z: -0.2, s: 0.78 }];
+  if (n === 4) return [{ x: -3.35, z: -0.25, s: 0.7 }, { x: -1.36, z: -0.25, s: 0.7 }, { x: 0.62, z: -0.25, s: 0.7 }, { x: 2.6, z: -0.25, s: 0.7 }];
+  const backXs = [-3.35, -1.38, 0.6, 2.58];
+  const out = backXs.map((x) => ({ x, z: -0.7, s: 0.58 }));
+  const m = n - 4;
+  const frontXs = m === 1 ? [-1.5] : m === 2 ? [-2.35, 0.55] : m === 3 ? [-2.95, -0.35, 2.25] : [-3.3, -1.3, 0.7, 2.7];
+  for (let i = 0; i < m; i++) out.push({ x: frontXs[i], z: 1.08, s: 0.52 });
+  return out;
+}
+
+function roomBaySignature(state, config, i) {
+  const p = state.beds[i] && state.beds[i].plant; if (!p) return 'empty';
+  let glow = 0; for (const j of [i - 1, i + 1]) { const q = R.livingPlant(state.beds[j]); if (q && config.species[q.species].tags.includes('glow')) glow = 1; }
+  return [p.species, p.id, p.growth.toFixed(2), Math.round(p.vigour), Math.round(p.severity), p.dead ? 1 : 0, Math.round(p.moisture), p.cultivar && p.cultivar.name, p.cultivar && p.cultivar.generation, glow].join('|');
+}
+
+export class ThreeRoomRenderer {
+  constructor(canvas, config) {
+    this.canvas = canvas; this.config = config;
+    this.webgl = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+    this.webgl.outputColorSpace = THREE.SRGBColorSpace;
+    this.webgl.toneMapping = THREE.ACESFilmicToneMapping; this.webgl.toneMappingExposure = 1.08;
+    this.webgl.shadowMap.enabled = true; this.webgl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.webgl.setClearColor(0x0d0a08, 1);
+    this.three = new THREE.Scene();
+    this.three.environment = environmentTexture(this.webgl);
+    this.camera = new THREE.PerspectiveCamera(39, VW / VH, 0.1, 90);
+    this.camera.position.set(0, 3.62, 8.8); this.camera.lookAt(0, 1.95, -0.5);
+
+    this.key = new THREE.DirectionalLight(0xffdfb4, 3.0);
+    this.key.position.set(-5.2, 8.4, 6.4); this.key.target.position.set(0, 1.6, -0.4);
+    this.key.castShadow = true; this.key.shadow.mapSize.set(2048, 2048);
+    Object.assign(this.key.shadow.camera, { left: -7.2, right: 7.2, top: 7.2, bottom: -4.2, near: 0.5, far: 28 });
+    this.key.shadow.camera.updateProjectionMatrix();
+    this.key.shadow.bias = -0.0005; this.key.shadow.normalBias = 0.03; this.key.shadow.radius = 4;
+    this.three.add(this.key, this.key.target);
+    this.fill = new THREE.DirectionalLight(0x88aacc, 0.62); this.fill.position.set(5.2, 4.2, 5.2); this.three.add(this.fill);
+    this.rim = new THREE.DirectionalLight(0xffb066, 1.5); this.rim.position.set(1.8, 4.8, -5.2); this.three.add(this.rim);
+    this.hemi = new THREE.HemisphereLight(0xffe4c0, 0x1a120c, 0.62); this.three.add(this.hemi);
+
+    this.refs = {};
+    buildRoomEnvironment(this.three, config, this.refs);
+    buildParticleSystems(this.three, this.refs);
+
+    this.bayLayer = new THREE.Group(); this.three.add(this.bayLayer);
+    this.bays = []; this.bedRects = [];
+    // selected-bay highlight ring
+    this.highlight = new THREE.Group(); this.three.add(this.highlight);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xe2b56a, transparent: true, opacity: 0.68, toneMapped: false });
+    this.highlightRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.023, 10, 96), ringMat); this.highlightRing.rotation.x = Math.PI / 2; this.highlightRing.position.y = 0.04; this.highlight.add(this.highlightRing);
+    const glowMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0xffbf60, transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    this.highlightGlow = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 4.4), glowMat); this.highlightGlow.rotation.x = -Math.PI / 2; this.highlightGlow.position.y = 0.03; this.highlight.add(this.highlightGlow);
+    this.highlight.visible = false;
+
+    // post-processing: bloom makes lamps, embers and glowing plants feel alive
+    this.composer = new EffectComposer(this.webgl);
+    this.composer.addPass(new RenderPass(this.three, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(VW, VH), 0.36, 0.55, 0.88);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+
+    this.skyCache = {}; this.weather = null;
+    this._size = { w: 0, h: 0, dpr: 0 };
+    this._lastT = 0; this._v = new THREE.Vector3();
+  }
+
+  _resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(320, Math.round(rect.width)), h = Math.max(180, Math.round(rect.height));
+    const dpr = Math.min(1.6, window.devicePixelRatio || 1);
+    if (this._size.w !== w || this._size.h !== h || this._size.dpr !== dpr) {
+      this._size = { w, h, dpr };
+      this.webgl.setPixelRatio(dpr); this.webgl.setSize(w, h, false);
+      this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
+      this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    }
+  }
+
+  _applyWeather(weatherId, cfg) {
+    if (this.weather === weatherId) return;
+    this.weather = weatherId;
+    const look = WEATHER_LOOK[weatherId] || WEATHER_LOOK.fair;
+    if (!this.skyCache[weatherId]) this.skyCache[weatherId] = makeSkyTexture(weatherId, cfg);
+    this.three.background = this.skyCache[weatherId];
+    this.key.intensity = look.key; this.key.color.setHex(look.keyCol);
+    this.hemi.intensity = look.hemi; this.fill.intensity = look.fill; this.rim.intensity = look.rim;
+    this.webgl.toneMappingExposure = look.exposure;
+    if (look.fog) this.three.fog = new THREE.FogExp2(look.fog[0], look.fog[1]); else this.three.fog = null;
+    if (this.refs.rain) this.refs.rain.visible = look.rain > 0.05;
+    if (this.refs.snow) this.refs.snow.visible = look.snow > 0.05;
+    if (this.refs.dust) this.refs.dust.material.opacity = Math.max(0.16, look.dust * 0.95);
+    this.look = look;
+  }
+
+  _bayLayout(n) {
+    const base = bayLayout(n);
+    this.layout = base;
+    this.bays.length = base.length;
+  }
+
+  _ensureBays(state, selected) {
+    const s = state, cfg = this.config, n = s.beds.length;
+    if (!this.layout || this.layout.length !== n) this._bayLayout(n);
+    for (let i = 0; i < n; i++) {
+      const L = this.layout[i], sig = roomBaySignature(s, cfg, i) + `|${L.x}|${L.z}|${L.s}`;
+      let bay = this.bays[i];
+      if (!bay || bay.sig !== sig) {
+        if (bay && bay.group) { this.bayLayer.remove(bay.group); disposeGroup(bay.group); }
+        const sc = buildScene(s, cfg, i, { room: true });
+        const group = faceSceneToGroup(sc, { scale: L.s, cast: true, receive: true });
+        group.position.set(L.x, 0, L.z);
+        group.rotation.y = (i % 2 ? 0.16 : -0.12);
+        this.bayLayer.add(group);
+        bay = { sig, group, height: Math.max(1.55, sc.topY) * L.s, x: L.x, z: L.z, s: L.s };
+        this.bays[i] = bay;
+      }
+    }
+    // selected highlight ring
+    const sb = this.bays[selected];
+    if (sb) {
+      this.highlight.visible = true; this.highlight.position.set(sb.x, 0, sb.z);
+      const rr = 1.56 * sb.s; this.highlightRing.scale.set(rr, rr, rr); this.highlightGlow.scale.set(rr * 0.82, rr * 0.82, 1);
+    } else this.highlight.visible = false;
+  }
+
+  _updateWeatherFx(t, dt) {
+    const refs = this.refs, look = this.look || WEATHER_LOOK.fair;
+    // dust motes drift slowly; wind speed follows the weather
+    if (refs.dust) {
+      const arr = refs.dust.geometry.attributes.position.array, base = refs.dustBase, ph = refs.dustPhases, wind = look.dust * 2.2;
+      for (let i = 0; i < ph.length; i++) {
+        const i3 = i * 3;
+        arr[i3] = base[i3] + Math.sin(t * 0.22 + ph[i]) * (0.3 + wind * 0.25) + (wind * 0.28) * Math.sin(t * 0.09 + i);
+        arr[i3 + 1] = base[i3 + 1] + Math.sin(t * 0.35 + ph[i] * 1.7) * (0.16 + wind * 0.08);
+        arr[i3 + 2] = base[i3 + 2] + Math.cos(t * 0.18 + ph[i] * 0.7) * 0.28;
+      }
+      refs.dust.geometry.attributes.position.needsUpdate = true;
+    }
+    // rain
+    if (refs.rain && look.rain > 0.05) {
+      const arr = refs.rain.geometry.attributes.position.array, sp = refs.rainSpeeds, wind = look.rain * 1.5;
+      for (let i = 0; i < sp.length; i++) {
+        const i3 = i * 3;
+        arr[i3 + 1] -= sp[i] * dt; arr[i3] += wind * dt;
+        if (arr[i3 + 1] < 0.02) { arr[i3 + 1] = 7.8 + rnd(i + Math.floor(t * 2)) * 1.2; arr[i3] = (rnd(i + 2) - 0.5) * 13; }
+        if (arr[i3 + 2] > 3.8) arr[i3 + 2] = -3.5;
+      }
+      refs.rain.geometry.attributes.position.needsUpdate = true;
+      refs.rain.material.opacity = 0.25 + look.rain * 0.34;
+    }
+    // snow
+    if (refs.snow && look.snow > 0.05) {
+      const arr = refs.snow.geometry.attributes.position.array, ph = refs.snowPhases;
+      for (let i = 0; i < ph.length; i++) {
+        const i3 = i * 3;
+        arr[i3 + 1] -= (0.32 + rnd(i) * 0.3) * dt; arr[i3] += Math.sin(t * 0.7 + ph[i]) * 0.26 * dt; arr[i3 + 2] += Math.cos(t * 0.5 + ph[i]) * 0.1 * dt;
+        if (arr[i3 + 1] < 0.04) { arr[i3 + 1] = 7.4 + rnd(i + 6) * 1.2; arr[i3] = (rnd(i + 4) - 0.5) * 13; arr[i3 + 2] = -3.6 + rnd(i + 29) * 7.2; }
+      }
+      refs.snow.geometry.attributes.position.needsUpdate = true;
+      refs.snow.material.opacity = 0.5 + look.snow * 0.32;
+    }
+  }
+  _updateBoiler(state, t) {
+    const refs = this.refs, pressure = clamp01((state.boiler ? state.boiler.pressure : 52) / 100), coal = clamp01((state.boiler ? state.boiler.coal : 0) / 12);
+    const flick = 0.86 + 0.1 * Math.sin(t * 9.1) + 0.06 * Math.sin(t * 17.3 + 1.2);
+    if (refs.needle) refs.needle.rotation.z = lerp(2.15, -1.15, pressure);
+    if (refs.fireMat) { const c = new THREE.Color(); c.setRGB(lerp(0.65, 1.0, 0.35 + pressure * 0.65), lerp(0.16, 0.48, pressure), lerp(0.04, 0.12, pressure)); refs.fireMat.color.copy(c).multiplyScalar(0.7 + 0.3 * flick); }
+    if (refs.fireSpr) refs.fireSpr.material.opacity = (0.28 + pressure * 0.35 + coal * 0.08) * flick;
+    if (refs.fireLight) refs.fireLight.intensity = (5.5 + pressure * 8.5 + coal * 2) * flick;
+  }
+
+  _computeBedRects() {
+    const rects = [];
+    for (let i = 0; i < this.bays.length; i++) {
+      const b = this.bays[i]; if (!b) continue;
+      const r = 1.22 * b.s, h = b.height, pad = 0.1;
+      let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+      for (const x of [b.x - r, b.x + r]) for (const y of [0, h]) for (const z of [b.z - r, b.z + r + pad]) {
+        this._v.set(x, y, z).project(this.camera);
+        const px = (this._v.x * 0.5 + 0.5) * VW, py = (-this._v.y * 0.5 + 0.5) * VH;
+        if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py;
+      }
+      rects.push({ index: i, x: minX - 4, y: minY - 4, w: maxX - minX + 8, h: maxY - minY + 8 });
+    }
+    this.bedRects = rects;
+  }
+
+  bedAt(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = (clientX - rect.left) * VW / rect.width, y = (clientY - rect.top) * VH / rect.height;
+    for (let k = this.bedRects.length - 1; k >= 0; k--) { const r = this.bedRects[k]; if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.index; }
+    return -1;
+  }
+
+  draw(state, selected, t) {
+    if (!state || !this.canvas || !this.canvas.isConnected) return;
+    this._resize();
+    const now = Number.isFinite(t) ? t : performance.now() / 1000;
+    const dt = Math.min(0.05, Math.max(0.001, now - (this._lastT || now))); this._lastT = now;
+    this._applyWeather(state.weather, this.config);
+    this._ensureBays(state, selected);
+    const look = this.look || WEATHER_LOOK.fair;
+    this._updateBoiler(state, now);
+    this._updateWeatherFx(now, dt);
+
+    // lamps breathe warm light; storm lightning briefly flashes
+    const refs = this.refs;
+    if (refs.lamps) refs.lamps.forEach((l) => {
+      const f = 0.9 + 0.06 * Math.sin(now * 4.7 + l.phase) + 0.035 * Math.sin(now * 11.3 + l.phase * 2);
+      l.light.intensity = l.base * look.lamp * f; l.spr.material.opacity = l.baseOp * look.lamp * f;
+    });
+    let lightning = 0;
+    if (this.weather === 'storm') { const ph = now % 6.7; if (ph < 0.16) lightning = Math.sin(ph / 0.16 * Math.PI) * 2.6; else if (ph > 0.28 && ph < 0.38) lightning = Math.sin((ph - 0.28) / 0.1 * Math.PI) * 1.3; }
+    this.hemi.intensity = look.hemi + lightning * 0.55; this.key.intensity = look.key + lightning;
+    if (this.refs.boiler) this.refs.boiler.rotation.z = 0;
+    // highlight ring pulse
+    if (this.highlight.visible) { this.highlightRing.material.opacity = 0.56 + 0.18 * Math.sin(now * 2.6); this.highlightGlow.material.opacity = 0.095 + 0.04 * Math.sin(now * 2.6); }
+
+    this.camera.updateMatrixWorld();
+    this._computeBedRects();
+    this.composer.render();
+  }
+}

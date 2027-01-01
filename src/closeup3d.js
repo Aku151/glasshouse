@@ -836,12 +836,26 @@ function buildBell(s, c) {
 }
 
 // ---------- scene assembly + hotspots ----------
-function buildScene(state, cfg, bi) {
+// Build the procedural scene for one bay. `opts.room` skips the care tray,
+// tools, pests and hotspots so the same high-detail pot and plant meshes can
+// be reused in the 3D room. An empty room bay returns just the pot and soil.
+export function buildScene(state, cfg, bi, opts = {}) {
   const s = new Scene();
   const bed = state.beds[bi]; const p = bed && bed.plant;
-  if (!p) return s;
+  if (!p) {
+    if (opts.room) {
+      const dummySp = cfg.species[cfg.start.species];
+      const dummy = { id: 40 + bi, species: dummySp ? cfg.start.species : '', traits: {}, moisture: opts.emptyMoisture == null ? 46 : opts.emptyMoisture, humidity: 58, warmth: 54, vigour: 100, severity: 0, growth: 0, dead: false, pests: [], implants: [], lure: false, wardDays: 0, cultivar: null, extraTags: null, cause: null, episodeActive: false, bloomed: false };
+      addPot(s, plantCtx(state, cfg, bi, dummy, dummySp, s));
+      s.topY = 1.55; s.centerY = 1.3;
+    }
+    return s;
+  }
   const sp = cfg.species[p.species];
   const c = plantCtx(state, cfg, bi, p, sp, s);
+  // In the wide room shot the pot is deliberately smaller relative to its plant
+  // than in the close-up, so foliage reads clearly from across the glasshouse.
+  if (opts.room) c.size *= 1.22;
   addPot(s, c);
   if (p.dead) {
     s.topY = addDeadHusk(s, c);
@@ -851,15 +865,14 @@ function buildScene(state, cfg, bi) {
   const builders = { orchid: (a, b) => buildOrchid(a, b, false), fractured: (a, b) => buildOrchid(a, b, true), fern: buildFern, lantern: buildLantern, mushroom: buildMushroom, vine: buildVine, lily: buildLily, trap: buildTrap, poppy: buildPoppy, pods: buildPods, bell: buildBell };
   const build = builders[sp.bloomStyle] || builders.orchid;
   s.topY = build(s, c);
-  addProps(s, c);
-  addPests(s, c);
+  if (!opts.room) { addProps(s, c); addPests(s, c); }
   // Keep the plant clear of the camera even for wide, low species.
   s.topY = Math.max(s.topY, 1.75);
   s.centerY = 1.05 + (s.topY - 1.05) * 0.46 + 0.1;
   return s;
 }
 
-function sceneSignature(state, cfg, bi) {
+export function sceneSignature(state, cfg, bi) {
   const bed = state.beds[bi], p = bed && bed.plant; if (!p) return 'none';
   const items = Object.entries(state.inventory.items || {}).filter(([, n]) => n > 0).map(([id, n]) => `${id}:${n}`).join(',');
   let glow = 0; for (const j of [bi - 1, bi + 1]) { const q = R.livingPlant(state.beds[j]); if (q && cfg.species[q.species].tags.includes('glow')) glow = 1; }

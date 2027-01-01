@@ -4,7 +4,7 @@ A Victorian steampunk conservatory management game: glass, steam and quiet ruin,
 
 **Play online:** <https://aku151.github.io/glasshouse/>
 
-Plain HTML, CSS and vanilla JavaScript modules. No build step, no accounts, no backend, no network calls; progress saves to this browser's `localStorage`. All tunable numbers and content live in `config.json`.
+Plain HTML, CSS and vanilla JavaScript modules, with **Three.js r188 (MIT) vendored under `vendor/three/`** for real-time WebGL graphics. No build step, no accounts, no backend and no runtime network calls; progress saves to this browser's `localStorage`. All tunable numbers and content live in `config.json`. Previews: `docs/room-3d.png` and `docs/closeup.png`.
 
 **Async multiplayer is built in — open "The Post".** Share a tenancy code or invitation link so a friend begins the exact same glasshouse; swap compact result cards to compare Insight on a local board; and paint a **Show Card** from a specimen in full bloom so it competes as an extra rival in a friend's next show. There is also a fresh shared Weekly Tenancy every Monday. Nothing is uploaded: cards travel by any chat you paste them into. See `MULTIPLAYER_OPTIONS.md`.
 
@@ -43,8 +43,8 @@ python -m http.server 8010
 - **M3 — Arcade and breadth.** All keepers, eight bed types, shared steam pressure budget and boiler valves from Rank 5, grafting into named cultivars, seven legal species with individual mechanics, propagation, Wardian shipping and auction from the higher ranks.
 - **M4 - pests and weather.** Full weather set (Heatwave, Frost, Storm, Fog, Smog, Gale), gale pollen drift between neighbouring bays, pest arrival driven by weather and plant weakness, timing-bar capture (live capture keeps parts intact; killing yields scraps), six materials, eight recipes, five-entry Pest Codex, four tools. Species hazards are mechanical: a mature **Sopor Lily** can haze you into losing an intervention until you take Smelling Salts; a mature **Snaresnap** takes a cutting, bites the apprentice (two nights off routine watering) or leaves your hand bandaged for a day; a mature **Gravid Pod** self-sows into empty unwarded bays.
 - **M5 - the underworld.** Illegal flora from the Fence, Heat with inspector warning, shakedown and raid thresholds, Reknown bribes, Favour at odds with Reknown and spendable at the Fence on two favours (Heat-cooling quiet word, black-packet illegal seed), Cellar and Decoy beds, Broken Orchid corruption, Emberfern scorch-shedding.
-- **M6 — presentation.** A painted, animated conservatory on Canvas 2D: arched iron-and-glass wall, weather outside and inside, gas lamps, drifting dust, a working riveted boiler with live gauge and firebox, plant renderers per species, symptoms drawn from real state. The Victorian steampunk art direction is complete; the scene is 2D rather than Three.js 3D (see `DESIGN.md` §2).
-- **3D plant close-up.** Clicking a plant in the room zooms smoothly into a real-time 3D close-up of that plant and its pot, rendered by a small painter's-algorithm 3D projection on Canvas 2D (no WebGL or libraries). Every species has its own procedural model; growth stage, health, dry/wet soil and full bloom come from the existing state. Drag to rotate a little. Every plant action from the Specimen panel is done by clicking the 3D pot, leaves, pests or brass tools/bottles, and each calls the existing rule function so results are identical. Back or Esc zooms smoothly back out. Screenshot: `docs/closeup.png`; notes in `DESIGN.md` §17.
+- **M6 - presentation.** A real-time **Three.js r188 WebGL** conservatory diorama (with the painted Canvas 2D room kept as an automatic fallback): an iron-and-glass apse with arched tracery and finial, a breathing sky for every weather, a tiled and brass-inlaid reflective floor, real 3D planters holding the procedural plant models, a riveted boiler with a live pressure gauge, firebox glow and brass pipes, pendant gas lamps with additive glow halos, drifting dust, rain, snow and storm lightning. PBR materials, a generated environment map, soft shadows, ACES tone mapping and UnrealBloom give it the Victorian steampunk mood. Previews: `docs/room-3d.png`; design notes in `DESIGN.md` ?18.
+- **3D plant close-up.** Clicking a plant in the room (or **View in 3D**) zooms smoothly into a **Three.js WebGL** close-up of that plant and its pot, with PBR lighting, soft shadows, bloom, emissive petals, rotating 3D models for all twelve species, and a Canvas 2D software-3D fallback if WebGL is unavailable. Growth stage, health, wet/dry soil and full bloom come from the existing state. Drag to rotate a little. Every plant action from the Specimen panel is done by clicking the 3D pot, leaves, pests or brass tools/bottles, and each calls the existing rule function so results are identical. Back or Esc zooms smoothly back out. Screenshot: `docs/closeup.png`; notes in `DESIGN.md` ?17.
 - **The Ladder.** Insight from three channels (Cultivation, Market, Workshop), ten ranks from Fenhand to Greenwright, decaying repeat awards, Learned-species trickle, rescue and first-bloom awards, commissions, propagation, the annexe and a routine-care apprentice. Keeper relationships now have four real tiers (Cool, Known, Trusted, Confidant): each new tier pays 100 Workshop Insight once, brings a 5/10/15% discount, and adds 1/1/2 stock to every item at restock.
 - **The Post (async multiplayer).** Seeded tenancies with portable codes and invitation links, a deterministic Weekly Tenancy, checksum-protected result cards, a local side-by-side board, and correspondence Show Cards that are re-scored under the host's theme and compete as extra rivals. Zero backend; details and honest limits in `MULTIPLAYER_OPTIONS.md`.
 
@@ -74,8 +74,12 @@ src/state.js          localStorage read/write/migrate (gives old saves a tenancy
 src/leveling.js       Insight, ranks, award decay
 src/share.js          async multiplayer codecs: tenancy codes, weekly seed, result and Show Cards
 src/rules.js          pure simulation: a day, an action, a market, a show…
-src/render.js         Canvas 2D conservatory, boiler, plants, weather
-src/closeup3d.js      procedural 3D close-up renderer, species models and interactive hotspots
+src/render.js         Canvas 2D conservatory fallback renderer
+src/closeup3d.js      procedural species/pot models, hotspots and Canvas 2D close-up fallback
+src/three-fx.js       Three.js helpers: PBR face meshes, glow sprites, environment reflections
+src/three-render.js   Three.js WebGL room diorama: iron-and-glass apse, pots, boiler, weather, lamps
+src/closeup-three.js  Three.js WebGL close-up renderer with orbit drag, PBR lighting, bloom and FX
+vendor/three/         vendored Three.js r188 build, MIT licence and postprocessing/environment addons
 src/ui.js             views, instruments, modals, capture timing bar, The Post, 3D close-up overlay
 tests/rules.test.mjs  rule tests
 tests/share.test.mjs  async multiplayer tests

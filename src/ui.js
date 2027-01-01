@@ -5,6 +5,8 @@ import * as SH from './share.js';
 import { rankFor, nextRank, unlocked } from './leveling.js';
 import { ConservatoryRenderer } from './render.js';
 import { CloseupRenderer } from './closeup3d.js';
+import { ThreeRoomRenderer } from './three-render.js';
+import { ThreeCloseupRenderer } from './closeup-three.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -66,15 +68,48 @@ export class UI {
     if (app.state && app.view === 'glasshouse') {
       const cv = document.getElementById('room-canvas');
       if (cv) {
-        if (!this.renderer || this.renderer.canvas !== cv) this.renderer = new ConservatoryRenderer(cv, app.config);
-        this.renderer.draw(app.state, app.selectedBed, t);
+        try {
+          this._ensureRoomRenderer(cv).draw(app.state, app.selectedBed, t);
+        } catch (err) {
+          // If WebGL construction or drawing fails, swap the canvas for a clean
+          // one and continue with the painted Canvas 2D room.
+          if (this.renderer && this.renderer.webgl) {
+            this._threeRoomUnavailable = true;
+            try { const fresh = this._replaceCanvas(cv); this.renderer = new ConservatoryRenderer(fresh, app.config); this.renderer.draw(app.state, app.selectedBed, t); } catch (e2) { /* leave to next frame */ }
+          }
+        }
       }
     }
     if (app.capture) this._drawCapture();
     if (app.closeup && this.closeupRenderer && this.closeupRenderer.canvas && this.closeupRenderer.canvas.isConnected) {
-      this.closeupRenderer.draw(app.state, app.closeup.bedIndex, now, !!app.closeup.closing);
+      try { this.closeupRenderer.draw(app.state, app.closeup.bedIndex, now, !!app.closeup.closing); }
+      catch (err) {
+        if (this.closeupRenderer && this.closeupRenderer.webgl) {
+          this._threeCloseupUnavailable = true;
+          try { const fresh = this._replaceCanvas(this.closeupRenderer.canvas); this.closeupRenderer = new CloseupRenderer(fresh, app.config); this.closeupRenderer.draw(app.state, app.closeup.bedIndex, now, !!app.closeup.closing); } catch (e2) { /* leave to next frame */ }
+        }
+      }
     }
     requestAnimationFrame(this._raf);
+  }
+
+  _replaceCanvas(cv) {
+    const fresh = document.createElement('canvas');
+    for (const attr of Array.from(cv.attributes)) fresh.setAttribute(attr.name, attr.value);
+    cv.replaceWith(fresh);
+    return fresh;
+  }
+
+  _ensureRoomRenderer(cv) {
+    if (this.renderer && this.renderer.canvas === cv) return this.renderer;
+    let r = null;
+    if (!this._threeRoomUnavailable) {
+      try { r = new ThreeRoomRenderer(cv, this.app.config); }
+      catch (err) { this._threeRoomUnavailable = true; r = null; }
+    }
+    if (!r) r = new ConservatoryRenderer(this._replaceCanvas(cv), this.app.config);
+    this.renderer = r;
+    return r;
   }
 
   // ---------- top-level render ----------
@@ -1078,7 +1113,13 @@ export class UI {
       </div>`;
       const canvas = document.getElementById('closeup-canvas');
       canvas.style.cursor = 'grab';
-      this.closeupRenderer = new CloseupRenderer(canvas, app.config);
+      let closeupRenderer = null;
+      if (!this._threeCloseupUnavailable) {
+        try { closeupRenderer = new ThreeCloseupRenderer(canvas, app.config); }
+        catch (err) { this._threeCloseupUnavailable = true; closeupRenderer = null; }
+      }
+      if (!closeupRenderer) closeupRenderer = new CloseupRenderer(this._replaceCanvas(canvas), app.config);
+      this.closeupRenderer = closeupRenderer;
       backdrop = root.querySelector('.closeup-backdrop');
       void backdrop.offsetWidth; // start the zoom transition from the clicked plant
       backdrop.classList.add('open');

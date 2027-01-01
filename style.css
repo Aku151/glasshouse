@@ -449,6 +449,9 @@ body.closeup-open { overflow: hidden; }
 .closeup-tip small { display: block; margin-top: 3px; font-family: var(--font-ui); font-size: 0.7rem; line-height: 1.4; color: #e6b092; }
 .closeup-tip.off { border-color: rgba(192, 105, 114, 0.45); }
 .closeup-tip.off b { color: #e2b0b0; }
+.closeup-hover-ring { position: absolute; pointer-events: none; display: none; border: 2px dashed rgba(236, 203, 136, 0.85); border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 26px rgba(236, 203, 136, 0.2), inset 0 0 20px rgba(236, 203, 136, 0.08); animation: cuRingPulse 1.8s ease-in-out infinite; z-index: 3; }
+.closeup-hover-ring.off { border-color: rgba(190, 140, 130, 0.72); box-shadow: 0 0 18px rgba(190, 140, 130, 0.14); }
+@keyframes cuRingPulse { 0%, 100% { opacity: 0.62; } 50% { opacity: 1; } }
 .closeup-flash { position: absolute; left: 50%; top: 16px; transform: translate(-50%, -8px); max-width: min(82%, 520px); padding: 8px 16px; border-radius: 99px; font-family: var(--font-ui); font-size: 0.78rem; letter-spacing: 0.02em; text-align: center; background: rgba(14, 11, 8, 0.9); border: 1px solid var(--line); color: var(--parchment); opacity: 0; pointer-events: none; transition: opacity 0.22s ease, transform 0.22s ease; z-index: 5; }
 .closeup-flash.show { opacity: 1; transform: translate(-50%, 0); }
 .closeup-flash.ok { border-color: rgba(92, 156, 140, 0.65); color: var(--verdigris-bright); }
