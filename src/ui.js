@@ -8,6 +8,7 @@ import { CloseupRenderer } from './closeup3d.js';
 import { ThreeRoomRenderer } from './three-render.js';
 import { ThreeCloseupRenderer } from './closeup-three.js';
 import { toolActionFor, performToolAction } from './closeup-tools.js';
+import { OLD_TABLES, stepIndex, oldTableTidied, tidyOldTable, tidyWorkbench, tidyDeskPiece } from './room-logic.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -58,8 +59,11 @@ export class UI {
     document.addEventListener('keydown', (e) => this._onKey(e));
     window.addEventListener('pointerdown', (e) => this._onCloseupPointerDown(e));
     window.addEventListener('pointermove', (e) => this._onCloseupPointerMove(e));
+    window.addEventListener('pointermove', (e) => this._onRoomPointerMove(e));
     window.addEventListener('pointerup', (e) => this._onCloseupPointerUp(e));
     window.addEventListener('pointercancel', (e) => this._onCloseupCancel(e));
+    document.addEventListener('mouseleave', () => this._hideRoomHover());
+    this._roomHover = null;
     requestAnimationFrame(this._raf);
   }
 
@@ -71,7 +75,7 @@ export class UI {
       const cv = document.getElementById('room-canvas');
       if (cv) {
         try {
-          this._ensureRoomRenderer(cv).draw(app.state, app.selectedBed, t);
+          this._ensureRoomRenderer(cv).draw(app.state, app.selectedBed, t, this._validRoomFocus());
         } catch (err) {
           // If WebGL construction or drawing fails, swap the canvas for a clean
           // one and continue with the painted Canvas 2D room.
@@ -95,18 +99,122 @@ export class UI {
     requestAnimationFrame(this._raf);
   }
 
+  _validRoomFocus() {
+    const f = this.app && this.app.roomFocus, s = this.app && this.app.state;
+    if (!f || !s) return null;
+    if (f.kind === 'table' && OLD_TABLES[f.index]) return f;
+    if (f.kind === 'bay' && Number.isInteger(f.index) && f.index >= 0 && f.index < s.beds.length) return f;
+    return null;
+  }
+
   _cleanRoomClutter(junk) {
     const app = this.app, s = app.state;
-    s.room = s.room || { tables: [], desks: {} }; s.room.tables = s.room.tables || []; s.room.desks = s.room.desks || {};
     if (junk.kind === 'table') {
-      if (s.room.tables[junk.index]) return;
-      s.room.tables[junk.index] = true; app.commit();
-      this._toast('Junk cleared from the old table.');
+      if (!tidyOldTable(s, junk.index)) return;
+      app.commit();
+      this._toast(`Old worktable ${OLD_TABLES[junk.index].numeral} cleared of junk.`);
     } else if (junk.kind === 'bay') {
-      const flags = (s.room.desks[junk.index] = s.room.desks[junk.index] || []);
-      for (let k = 0; k < 6; k++) flags[k] = true;
-      app.commit(); this._toast('The old workbench is cleared of junk.');
+      if (!tidyWorkbench(s, junk.index)) return;
+      app.commit(); this._toast('The workbench corners are cleared of junk.');
     }
+  }
+
+  _focusSoon(selector) {
+    requestAnimationFrame(() => {
+      let el = null;
+      for (const part of String(selector).split(',')) { el = document.querySelector(part.trim()); if (el) break; }
+      if (el && el.focus) { try { el.focus({ preventScroll: true }); } catch (err) { /* ignore */ } }
+    });
+  }
+
+  _hideRoomHover() {
+    this._roomHover = null;
+    if (this.renderer && this.renderer.setHover) this.renderer.setHover(null);
+    const tip = document.getElementById('gh-hover'); if (tip) tip.hidden = true;
+    const cv = this.renderer && this.renderer.canvas;
+    if (cv && cv.id === 'room-canvas') cv.style.cursor = '';
+  }
+
+  // Hovering a table, a plant or a piece of junk in the room shows what a click will do.
+  _onRoomPointerMove(e) {
+    const app = this.app;
+    if (!app || !app.state || app.view !== 'glasshouse' || app.closeup || app.modal || app.capture) { if (this._roomHover) this._hideRoomHover(); return; }
+    const r = this.renderer;
+    if (!e.target || e.target.id !== 'room-canvas' || !r || r.canvas !== e.target || !r.webgl) { if (this._roomHover) this._hideRoomHover(); return; }
+    let hover = null;
+    const f = this._validRoomFocus(), full = app.roomFull !== false;
+    const bayHover = (idx) => {
+      const p = app.state.beds[idx] && app.state.beds[idx].plant, focusedHere = !!(f && f.kind === 'bay' && f.index === idx);
+      return { mark: { kind: 'bay', index: idx }, label: p ? R.plantDisplay(p, app.config) : 'Empty workbench',
+        where: focusedHere ? (p ? 'Click again to inspect it in 3D' : 'Click to open its care panel') : 'Click to go to this workbench' };
+    };
+    const tableHover = (t) => {
+      const done = oldTableTidied(app.state, t.index);
+      return { mark: { kind: 'table', index: t.index }, label: `Old worktable ${OLD_TABLES[t.index].numeral}`, where: `${done ? 'Tidied' : 'Junk-strewn'} · click to go to it` };
+    };
+    const junk = typeof r.clutterAt === 'function' ? r.clutterAt(e.clientX, e.clientY) : null;
+    // In the full-screen overview, a click on an old table walks over to it — even on
+    // its junk. Loose pieces are tidied in place once you are standing at that table.
+    const cleanJunk = junk && (junk.kind === 'bay' || !full || (f && f.kind === 'table' && f.index === junk.index));
+    if (cleanJunk) {
+      hover = { mark: { kind: junk.kind === 'table' ? 'table' : 'bay', index: junk.index }, where: 'Click to tidy it away', label: junk.kind === 'table' ? `Loose junk on old worktable ${OLD_TABLES[junk.index].numeral}` : 'Loose junk on the workbench' };
+    } else if (full && typeof r.pickTable === 'function') {
+      // Depth-tested against the real meshes, so foreground plants win over tables behind them.
+      const hit = r.pickTable(e.clientX, e.clientY);
+      if (hit && hit.kind === 'bay') hover = bayHover(hit.index);
+      else if (hit && hit.kind === 'table') hover = tableHover(hit);
+    } else {
+      const idx = typeof r.bedAt === 'function' ? r.bedAt(e.clientX, e.clientY) : -1;
+      if (idx >= 0) hover = bayHover(idx);
+      else if (typeof r.tableAt === 'function') { const t = r.tableAt(e.clientX, e.clientY); if (t) hover = tableHover(t); }
+    }
+    if (!hover) { this._hideRoomHover(); return; }
+    this._roomHover = hover.mark;
+    if (r.setHover) r.setHover(hover.mark);
+    r.canvas.style.cursor = 'pointer';
+    const tip = document.getElementById('gh-hover'); if (!tip) return;
+    tip.hidden = false;
+    const w = tip.querySelector('.gh-hover-where'), l = tip.querySelector('.gh-hover-label');
+    if (w) w.textContent = hover.where; if (l) l.textContent = hover.label;
+    const tw = tip.offsetWidth || 230, th = tip.offsetHeight || 48;
+    const left = Math.max(8, Math.min(window.innerWidth - tw - 10, e.clientX + 18));
+    const top = e.clientY + 20 + th > window.innerHeight - 10 ? Math.max(8, e.clientY - th - 14) : e.clientY + 20;
+    tip.style.left = left + 'px'; tip.style.top = top + 'px';
+  }
+
+  _onRoomCanvasClick(e) {
+    const app = this.app, r = this.renderer;
+    if (!r || r.canvas !== e.target || typeof r.bedAt !== 'function') return;
+    this._hideRoomHover();
+    const full = app.roomFull !== false, f = this._validRoomFocus();
+    const junk = typeof r.clutterAt === 'function' ? r.clutterAt(e.clientX, e.clientY) : null;
+    if (junk && (junk.kind === 'bay' || !full || (f && f.kind === 'table' && f.index === junk.index))) { this._cleanRoomClutter(junk); return; }
+    if (!full) {
+      // Classic dashboard layout keeps the old shortcut: a plant opens its close-up at once.
+      const idx = r.bedAt(e.clientX, e.clientY);
+      if (idx >= 0) { const p = app.state.beds[idx] && app.state.beds[idx].plant; if (p) this.openCloseup(idx, e.clientX, e.clientY); else { app.selectedBed = idx; app.commit(); } return; }
+      const t = typeof r.tableAt === 'function' ? r.tableAt(e.clientX, e.clientY) : null;
+      if (t) { app.roomFull = true; app.roomDrawer = false; app.roomFocus = { kind: 'table', index: t.index }; this.render(); }
+      return;
+    }
+    // In the full-screen view a real depth-tested hit decides between a foreground plant
+    // and an old table visible behind it; clicking a table walks the camera over to it.
+    if (typeof r.pickTable !== 'function') {
+      // Canvas 2D fallback has no 3D ray: keep its direct plant clicks and selection.
+      const idx = r.bedAt(e.clientX, e.clientY);
+      if (idx >= 0) { const p = app.state.beds[idx] && app.state.beds[idx].plant; if (p) this.openCloseup(idx, e.clientX, e.clientY); else { app.selectedBed = idx; app.commit(); } }
+      return;
+    }
+    const hit = r.pickTable(e.clientX, e.clientY);
+    if (!hit) return;
+    if (hit.kind === 'table') { app.roomFocus = { kind: 'table', index: hit.index }; this.render(); return; }
+    const idx = hit.index, p = app.state.beds[idx] && app.state.beds[idx].plant;
+    if (f && f.kind === 'bay' && f.index === idx) {
+      if (p) this.openCloseup(idx, e.clientX, e.clientY);
+      else { app.roomDrawer = true; this.render(); }
+      return;
+    }
+    app.selectedBed = idx; app.roomFocus = { kind: 'bay', index: idx }; this.render();
   }
 
   _replaceCanvas(cv) {
@@ -139,14 +247,33 @@ export class UI {
       if (app.silentSave) app.silentSave();
     }
     if (unlocked(s, cfg, 'patron') && !s.patron) { R.ensurePatron(s, cfg); if (app.silentSave) app.silentSave(); }
+    const view = document.getElementById('view');
+    const fullRoom = app.view === 'glasshouse' && app.roomFull !== false;
+    document.body.classList.toggle('room-full', fullRoom);
+    const oldDrawer = document.getElementById('gh-drawer');
+    const drawerScroll = oldDrawer ? oldDrawer.scrollTop : 0;
+    this._hideRoomHover();
+    // Keep the single WebGL canvas alive across renders and view switches. The room
+    // renderer then keeps its GPU buffers, camera position and walk-to-table glide.
+    const keepCanvas = this.renderer && this.renderer.canvas && this.renderer.canvas.id === 'room-canvas' ? this.renderer.canvas : null;
     document.getElementById('topbar').innerHTML = this.renderTopbar();
     document.getElementById('nav').innerHTML = this.renderNav();
     document.getElementById('alerts').innerHTML = this.renderAlerts();
-    const view = document.getElementById('view');
     view.innerHTML = this.renderView();
     view.dataset.view = app.view;
+    if (keepCanvas && app.view === 'glasshouse') {
+      const fresh = view.querySelector('.room-canvas-wrap #room-canvas');
+      if (fresh && fresh !== keepCanvas) {
+        keepCanvas.setAttribute('aria-label', fresh.getAttribute('aria-label') || '');
+        fresh.replaceWith(keepCanvas);
+      }
+    }
     document.getElementById('modal-root').innerHTML = this.renderModal();
     document.getElementById('toast-root').innerHTML = this.renderToast();
+    if (fullRoom) {
+      const d = document.getElementById('gh-drawer');
+      if (d) d.scrollTop = drawerScroll;
+    }
     this._renderCloseup();
   }
 
@@ -233,14 +360,21 @@ export class UI {
 
   // ---------- glasshouse ----------
   renderGlasshouse() {
+    if (this.app.roomFull !== false) return this.renderGlasshouseFull();
+    return this.renderGlasshouseClassic();
+  }
+
+  // The compact dashboard layout: room on the left, care cards on the right.
+  renderGlasshouseClassic() {
     const { config: cfg, state: s } = this.app;
     return `<div class="room-layout">
       <div class="room-col">
         <div class="room-frame">
-          <div class="room-canvas-wrap"><canvas id="room-canvas" width="1120" height="640" aria-label="The interior of your glasshouse. Click a plant to open its 3D close-up, or click an empty bay to inspect it."></canvas></div>
+          <div class="room-canvas-wrap"><canvas id="room-canvas" width="1120" height="640" aria-label="The interior of your glasshouse. Click a plant to open its 3D close-up, an old worktable to walk over to it, or its junk to tidy it away."></canvas></div>
+          <button class="btn small room-expand" data-action="toggle-room-full" title="Open the full-screen glasshouse" aria-label="Open the full-screen glasshouse">⛶ Full screen</button>
         </div>
-        <div class="room-caption"><span>Click a plant for its 3D close-up, or junk on an old table to tidy it away. The brass instruments read only what they are made to read.</span><span>${esc(R.weatherNow(s, cfg).label)} outside</span></div>
-        ${this.renderBayStrip()}
+        <div class="room-caption"><span>Click a plant for its 3D close-up, an old table to walk over to it, or junk to tidy it away. The brass instruments read only what they are made to read.</span><span>${esc(R.weatherNow(s, cfg).label)} outside</span></div>
+        ${this.renderBayStrip(false)}
       </div>
       <aside class="side-panel" aria-label="Specimen, instruments and interventions">
         ${this.renderSpecimenCard()}
@@ -252,7 +386,126 @@ export class UI {
     </div>`;
   }
 
-  renderBayStrip() {
+  // The full-screen glasshouse: the diorama fills the window, with a compact HUD,
+  // a bottom dock and a slide-in care panel that can be opened over the scene.
+  renderGlasshouseFull() {
+    const app = this.app, focus = this._validRoomFocus();
+    if (app.roomFocus && !focus) app.roomFocus = null;
+    return `<div class="gh-stage" data-focus="${focus ? focus.kind : 'overview'}" data-drawer="${app.roomDrawer ? 'open' : 'closed'}">
+      <div class="room-canvas-wrap gh-canvas-wrap"><canvas id="room-canvas" width="1120" height="640" aria-label="The full-screen interior of your glasshouse. Click an old worktable to walk over to it, a plant to visit its workbench, or loose junk to tidy it away."></canvas></div>
+      <div class="gh-vignette" aria-hidden="true"></div>
+      ${this.renderRoomHud()}
+      <div class="gh-bottom">
+        ${focus ? `<div class="gh-focus" id="gh-focus" aria-live="polite">${this.renderFocusCard(focus)}</div>` : `<div class="gh-tables" id="gh-tables" role="group" aria-label="Old worktables">${this.renderTableTray()}</div>`}
+        ${!focus ? `<div class="gh-bays">${this.renderBayStrip(true)}</div>` : ''}
+      </div>
+      ${app.roomDrawer ? this.renderRoomDrawer() : ''}
+      <div id="gh-hover" class="gh-hover" hidden><span class="gh-hover-where"></span><b class="gh-hover-label"></b></div>
+    </div>`;
+  }
+
+  renderRoomHud() {
+    const { config: cfg, state: s } = this.app;
+    const rank = rankFor(s.insight.total, cfg), w = R.weatherNow(s, cfg), fc = R.forecast(s, cfg);
+    const fcText = fc.length ? `Barometer: ${fc[0].label} tomorrow${fc[1] ? ` · ${fc[1].label} after` : ''}` : '';
+    const showIn = s.show.nextDay - s.day;
+    const showTxt = showIn <= 0 ? 'The show is open today' : showIn === 1 ? 'The show opens tomorrow' : `Show in ${showIn} days`;
+    const showOpen = s.day === s.show.nextDay && s.showBanUntilDay <= s.day;
+    const showHeat = unlocked(s, cfg, 'blackMarket') || s.heat > 0 || s.favour > 0;
+    const tabs = [
+      ['arcade', 'Arcade', s.pendingShakedown ? '<span class="nav-badge">!</span>' : ''],
+      ['show', 'Show', showOpen ? '<span class="nav-badge gold">Open</span>' : (s.day === s.show.nextDay && s.showBanUntilDay > s.day ? '<span class="nav-badge">Barred</span>' : '')],
+      ['post', 'Post', (s.share && s.share.cards && s.share.cards.length) ? `<span class="nav-badge gold">${s.share.cards.length}</span>` : ''],
+      ['bench', 'Bench', ''],
+      ['ladder', 'Ladder', ''],
+    ];
+    const drawer = !!this.app.roomDrawer;
+    return `<header class="gh-hud" aria-label="Glasshouse overview">
+      <div class="gh-hud-brand">
+        <div class="brand"><div class="brand-mark" aria-hidden="true">✦</div><div><div class="brand-title">The Glasshouse</div><div class="brand-sub">Glass · Steam · Quiet Ruin</div></div></div>
+        <div class="gh-hud-clock"><div class="clock-day"><strong>Day ${s.day}</strong> · ${esc(w.label)}</div><div class="forecast">${esc(fcText)}${fcText ? ' · ' : ''}${esc(showTxt)}</div></div>
+      </div>
+      <div class="res-group gh-res" aria-label="Resources">
+        <div class="res coins"><span class="res-label">Sovereigns</span><span class="res-value">${fmt(s.coins)}</span></div>
+        <div class="res reknown"><span class="res-label">Reknown</span><span class="res-value">${fmt(Math.floor(s.reknown))}</span></div>
+        <div class="res insight"><span class="res-label">Insight</span><span class="res-value">${fmt(s.insight.total)}<span class="sub">· ${esc(rank.name)}</span></span></div>
+        ${showHeat ? `<div class="res favour"><span class="res-label">Favour</span><span class="res-value">${fmt(s.favour)}</span></div><div class="res heat"><span class="res-label">Heat</span><span class="res-value">${one(s.heat)}</span></div>` : ''}
+      </div>
+      <nav class="gh-nav" aria-label="Other glasshouse views">${tabs.map(([id, label, badge]) => `<button class="gh-nav-btn" data-action="nav" data-view="${id}">${label}${badge}</button>`).join('')}</nav>
+      <div class="gh-hud-actions">
+        <button class="gh-pill${drawer ? ' active' : ''}" data-action="room-drawer" aria-expanded="${drawer}" title="${drawer ? 'Close the specimen, instruments and daily actions' : 'Open the specimen, instruments and daily actions'}">${drawer ? 'Close care panel' : 'Care panel'}</button>
+        <button class="gh-pill ghost" data-action="toggle-room-full" title="Switch to the compact dashboard layout" aria-label="Leave the full-screen glasshouse for the dashboard layout">Dashboard</button>
+      </div>
+    </header>`;
+  }
+
+  renderTableTray() {
+    const { state: s } = this.app;
+    const buttons = OLD_TABLES.map((t) => {
+      const done = oldTableTidied(s, t.index);
+      return `<button class="gh-table-btn${done ? ' cleaned' : ''}" data-action="room-focus-table" data-index="${t.index}" aria-label="Go to old worktable ${t.numeral}, ${done ? 'tidied' : 'junk-strewn'}" title="Old worktable ${t.numeral} · ${done ? 'tidied' : 'junk-strewn'}"><span>${t.numeral}</span><i class="dot${done ? ' done' : ''}" aria-hidden="true"></i></button>`;
+    }).join('');
+    return `<span class="gh-tables-label">Old worktables</span>${buttons}<span class="gh-tables-note"><i class="gh-dot-key" aria-hidden="true"></i> cluttered · <i class="gh-dot-key done" aria-hidden="true"></i> tidied · click a table in the room or pick one to walk over</span>`;
+  }
+
+  renderFocusCard(focus) {
+    const { config: cfg, state: s } = this.app;
+    if (!focus) return '';
+    if (focus.kind === 'table') {
+      const t = OLD_TABLES[focus.index], done = oldTableTidied(s, focus.index);
+      return `<div class="gh-focus-text">
+          <div class="gh-eyebrow">Old worktable ${t.numeral} · ${esc(t.row)}</div>
+          <div class="gh-focus-title">${done ? 'Swept clean' : 'Junk-strewn'} <span class="chip ${done ? 'good' : 'warn'}">${done ? 'Tidied' : 'Needs tidying'}</span></div>
+          <p class="gh-focus-blurb">${done ? 'Bare boards, swept clean. Nothing left but the scratches and cup rings of old work.' : esc(t.junk)}</p>
+        </div>
+        <div class="gh-focus-buttons">
+          <div class="gh-focus-nav" role="group" aria-label="Old worktables">
+            <button class="btn small ghost" data-action="room-step" data-kind="table" data-dir="-1" title="Previous old worktable (Left arrow)" aria-label="Previous old worktable">‹ Prev</button>
+            <button class="btn small ghost" data-action="room-step" data-kind="table" data-dir="1" title="Next old worktable (Right arrow)" aria-label="Next old worktable">Next ›</button>
+          </div>
+          ${done ? '' : `<button class="btn small primary" data-action="tidy-old-table" data-index="${focus.index}" title="Clear all the junk from this table. Housekeeping is free.">Tidy table</button>`}
+          <button class="btn small ghost" data-action="room-overview">⌂ Overview</button>
+        </div>`;
+    }
+    const i = focus.index, bed = s.beds[i], p = bed && bed.plant, bt = R.bedTypeOf(cfg, bed), spent = R.actionsLeft(s, cfg) <= 0;
+    const nav = `<div class="gh-focus-nav" role="group" aria-label="Workbenches">
+        <button class="btn small ghost" data-action="room-step" data-kind="bay" data-dir="-1" title="Previous workbench (Left arrow)" aria-label="Previous workbench">‹ Prev</button>
+        <button class="btn small ghost" data-action="room-step" data-kind="bay" data-dir="1" title="Next workbench (Right arrow)" aria-label="Next workbench">Next ›</button>
+      </div>`;
+    if (!p) {
+      return `<div class="gh-focus-text">
+          <div class="gh-eyebrow">Workbench ${roman[i] || i + 1} · ${esc(R.bedName(s, i))}</div>
+          <div class="gh-focus-title">Empty ${esc(bt.name.toLowerCase())} <span class="chip">Nothing planted</span></div>
+          <p class="gh-focus-blurb">${esc(bt.desc)} Open the care panel to sow a seed or cutting here.</p>
+        </div>
+        <div class="gh-focus-buttons">${nav}<button class="btn small primary" data-action="room-drawer">Care panel</button><button class="btn small ghost" data-action="room-overview">⌂ Overview</button></div>`;
+    }
+    const name = R.plantDisplay(p, cfg), stage = R.stageFor(cfg, p.growth), cond = conditionInfo(p);
+    return `<div class="gh-focus-text">
+        <div class="gh-eyebrow">Workbench ${roman[i] || i + 1} · ${esc(bt.name)} · Bay ${roman[i] || i + 1}</div>
+        <div class="gh-focus-title">${esc(name)} <span class="chip ${p.dead ? 'bad' : p.severity > 0 ? 'warn' : 'good'}">${esc(p.dead ? 'Dead' : stage.name)}</span>${!p.dead ? `<span class="gh-mini-stat">Growth ${Math.round(p.growth)}%</span><span class="gh-mini-stat ${cond.cls}">${esc(cond.word)}</span>` : ''}</div>
+        <p class="gh-focus-blurb">${esc(p.dead ? 'Only a dry husk remains on the boards.' : R.glanceFor(cfg, p))}</p>
+      </div>
+      <div class="gh-focus-buttons">${nav}
+        <button class="btn small primary" data-action="open-closeup" title="Open the 3D close-up of this plant and its pot">Inspect in 3D</button>
+        ${!p.dead ? `<button class="btn small" data-action="act" data-act="water" ${spent ? 'disabled' : ''} title="${esc(cfg.actions.water.desc)}">Water</button><button class="btn small" data-action="act" data-act="mist" ${spent ? 'disabled' : ''} title="${esc(cfg.actions.mist.desc)}">Mist</button>` : ''}
+        <button class="btn small ghost" data-action="room-overview">⌂ Overview</button>
+      </div>`;
+  }
+
+  renderRoomDrawer() {
+    const i = this.app.selectedBed;
+    return `<aside class="gh-drawer" id="gh-drawer" aria-label="Care panel" tabindex="-1">
+      <div class="gh-drawer-head"><span>Care panel · Bay ${roman[i] || i + 1}</span><button class="gh-drawer-close" data-action="room-drawer" aria-label="Close the care panel" title="Close the care panel">✕</button></div>
+      ${this.renderSpecimenCard()}
+      ${this.renderInstrumentCard()}
+      ${this.renderInterventionCard()}
+      ${this.renderJournalCard()}
+      <div class="panel-foot"><span>Tenancy saved in this browser.</span><button class="btn tiny ghost" data-action="ask-wipe">Begin anew</button></div>
+    </aside>`;
+  }
+
+  renderBayStrip(focusable = false) {
     const { config: cfg, state: s } = this.app;
     const rank = rankFor(s.insight.total, cfg);
     const items = s.beds.map((bed, i) => {
@@ -261,7 +514,7 @@ export class UI {
       const sub = p ? (p.dead ? 'Dead' : R.stageFor(cfg, p.growth).name) : bt.name;
       const barCol = p ? (p.dead ? '#7a5a50' : p.severity > 0 ? '#d08a58' : '#8db9a5') : '#4a3f30';
       const barW = p ? Math.max(3, Math.round(p.vigour)) : 0;
-      return `<button class="bay-chip${this.app.selectedBed === i ? ' active' : ''}" data-action="select-bed" data-bed="${i}" aria-pressed="${this.app.selectedBed === i}">
+      return `<button class="bay-chip${this.app.selectedBed === i ? ' active' : ''}" data-action="${focusable ? 'room-focus-bay' : 'select-bed'}" data-bed="${i}" aria-pressed="${this.app.selectedBed === i}">
         <span class="chip-top"><span class="chip-name">${esc(name)}</span><span class="chip">${roman[i] || i + 1}</span></span>
         <span class="chip-sub">${esc(sub)}${bt.name !== 'Glass Bay' ? ` · ${esc(bt.name)}` : ''}</span>
         ${p && !p.dead ? `<span class="tiny-meter"><span style="width:${barW}%;background:${barCol}"></span></span>` : ''}
@@ -1379,9 +1632,7 @@ export class UI {
     if (app.closeup.busy) return;
     // ---- clutter on the old desk: free to tidy away with a click, with or without a tool in hand ----
     if (hs.kind === 'junk' && r && r.toolMode) {
-      const flags = (s.room.desks[i] = s.room.desks[i] || []);
-      if (flags[hs.junkIndex]) return;
-      flags[hs.junkIndex] = true;
+      if (!tidyDeskPiece(s, i, hs.junkIndex)) return;
       if (r.triggerFx) r.triggerFx('burst', [hs.anchor ? hs.anchor[0] : 0, 0.2, hs.anchor ? hs.anchor[2] : 1.2], [214, 190, 148]);
       this._closeupFlash((hs.label || 'Junk') + ' tidied away.', 'ok');
       app.commit();
@@ -1510,20 +1761,8 @@ export class UI {
   }
 
   _onClick(e) {
-    // Clicking a plant in the painted room selects that bay and opens its 3D close-up.
-    if (e.target && e.target.id === 'room-canvas' && !this.app.closeup) {
-      const r = this.renderer;
-      if (!r || r.canvas !== e.target || typeof r.bedAt !== 'function') return;
-      const junk = typeof r.clutterAt === 'function' ? r.clutterAt(e.clientX, e.clientY) : null;
-      if (junk) { this._cleanRoomClutter(junk); return; }
-      const idx = r.bedAt(e.clientX, e.clientY);
-      if (idx >= 0) {
-        const p = this.app.state.beds[idx] && this.app.state.beds[idx].plant;
-        if (p) this.openCloseup(idx, e.clientX, e.clientY);
-        else { this.app.selectedBed = idx; this.app.commit(); }
-      }
-      return;
-    }
+    // Room clicks: tidy junk, walk over to an old table or workbench, or open a close-up.
+    if (e.target && e.target.id === 'room-canvas' && !this.app.closeup) { this._onRoomCanvasClick(e); return; }
     const target = e.target.closest('[data-action]');
     if (!target) return;
     const action = target.dataset.action;
@@ -1537,7 +1776,19 @@ export class UI {
       doCommit();
     };
     switch (action) {
-      case 'nav': app.view = target.dataset.view; app.modal = null; app.capture = null; app.instrument = null; doCommit(); break;
+      case 'nav': app.view = target.dataset.view; app.modal = null; app.capture = null; app.instrument = null; if (app.view !== 'glasshouse') { app.roomDrawer = false; app.roomFocus = null; this._hideRoomHover(); } doCommit(); break;
+      case 'toggle-room-full': { app.roomFull = !(app.roomFull !== false); app.roomFocus = null; app.roomDrawer = false; this._hideRoomHover(); this.render(); break; }
+      case 'room-focus-table': { const i = Number(target.dataset.index); if (OLD_TABLES[i]) { app.roomFocus = { kind: 'table', index: i }; this._hideRoomHover(); this.render(); if (!e.detail) this._focusSoon('#gh-focus .btn.primary, #gh-focus .btn'); } break; }
+      case 'room-focus-bay': { const i = Number(target.dataset.bed); if (Number.isInteger(i) && i >= 0 && i < s.beds.length) { app.selectedBed = i; app.roomFocus = { kind: 'bay', index: i }; this._hideRoomHover(); this.render(); if (!e.detail) this._focusSoon('#gh-focus .btn.primary, #gh-focus .btn'); } break; }
+      case 'room-step': {
+        const kind = target.dataset.kind, dir = Number(target.dataset.dir) || 1, f = this._validRoomFocus();
+        if (kind === 'table') app.roomFocus = { kind: 'table', index: stepIndex(f && f.kind === 'table' ? f.index : 0, dir, OLD_TABLES.length) };
+        else { const ni = stepIndex(app.selectedBed, dir, s.beds.length); if (ni >= 0) { app.selectedBed = ni; app.roomFocus = { kind: 'bay', index: ni }; } }
+        this._hideRoomHover(); this.render(); if (!e.detail) this._focusSoon(`.gh-focus [data-action="room-step"][data-dir="${dir}"]`); break;
+      }
+      case 'room-overview': { const f = this._validRoomFocus(); app.roomFocus = null; this._hideRoomHover(); this.render(); if (!e.detail) this._focusSoon(f && f.kind === 'table' ? `.gh-table-btn[data-index="${f.index}"]` : '.gh-table-btn'); break; }
+      case 'room-drawer': { app.roomDrawer = !app.roomDrawer; this.render(); const btn = document.querySelector('.gh-drawer-close') || document.querySelector('.gh-hud [data-action="room-drawer"]'); if (btn) { try { btn.focus({ preventScroll: true }); } catch (err) { /* ignore */ } } break; }
+      case 'tidy-old-table': { const i = Number(target.dataset.index); if (tidyOldTable(s, i)) { app.commit(); this._toast(`Old worktable ${OLD_TABLES[i].numeral} cleared of junk.`); if (!e.detail) this._focusSoon('#gh-focus [data-action="room-overview"]'); } break; }
       case 'select-bed': { const b = Number(target.dataset.bed); if (b >= 0 && b < s.beds.length) { app.selectedBed = b; } doCommit(); break; }
       case 'instrument': { const id = target.dataset.instrument; app.instrument = app.instrument === id ? null : id; doCommit(); break; }
       case 'act': { const res = R.applyAction(s, cfg, target.dataset.act, app.selectedBed); if (res.ok) doCommit(); else this._toast(res.message); break; }
@@ -1693,10 +1944,28 @@ export class UI {
   _onKey(e) {
     const app = this.app;
     if (app.capture && !app.capture.result && (e.code === 'Space' || e.key === ' ')) { e.preventDefault(); this.strike(); return; }
+    const tag = e.target && e.target.tagName ? e.target.tagName : '';
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    const roomNav = app.view === 'glasshouse' && app.roomFull !== false && !app.closeup && !app.modal && !app.capture && !typing && !e.altKey && !e.ctrlKey && !e.metaKey;
+    if (roomNav && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const dir = e.key === 'ArrowRight' ? 1 : -1, f = this._validRoomFocus();
+      if (f) {
+        if (f.kind === 'table') app.roomFocus = { kind: 'table', index: stepIndex(f.index, dir, OLD_TABLES.length) };
+        else { const ni = stepIndex(app.selectedBed, dir, app.state.beds.length); if (ni >= 0) { app.selectedBed = ni; app.roomFocus = { kind: 'bay', index: ni }; } }
+        this._hideRoomHover(); this.render();
+        const b = document.querySelector(`.gh-focus [data-action="room-step"][data-dir="${dir}"]`);
+        if (b) { try { b.focus({ preventScroll: true }); } catch (err) { /* ignore */ } }
+        e.preventDefault(); return;
+      }
+    }
     if (e.key === 'Escape') {
       if (app.capture) { app.capture = null; app.commit(); }
       else if (app.closeup) { e.preventDefault(); if (!app.closeup.closing) this.closeCloseup(); }
       else if (app.modal) { app.modal = null; if (app.clearInvite) app.clearInvite(); app.commit(); }
+      else if (app.view === 'glasshouse' && app.roomFull !== false) {
+        if (this._validRoomFocus()) { app.roomFocus = null; this._hideRoomHover(); this.render(); e.preventDefault(); }
+        else if (app.roomDrawer) { app.roomDrawer = false; this.render(); e.preventDefault(); }
+      }
     }
   }
 

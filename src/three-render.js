@@ -441,6 +441,11 @@ export class ThreeRoomRenderer {
     this.three.environment = environmentTexture(this.webgl);
     this.camera = new THREE.PerspectiveCamera(39, VW / VH, 0.1, 90);
     this.camera.position.set(0, 3.62, 8.8); this.camera.lookAt(0, 1.95, -0.5);
+    // Camera glide: wherever the visitor walks (a table, a workbench, the overview),
+    // the camera eases toward that framing instead of cutting.
+    this._camPos = new THREE.Vector3(0, 3.62, 8.8); this._camLook = new THREE.Vector3(0, 1.95, -0.5);
+    this._frames = 0; this.focus = null; this._focusSig = 'overview'; this._hoverTable = null;
+    this.tableSpots = [];
 
     this.key = new THREE.DirectionalLight(0xffdfb4, 3.0);
     this.key.position.set(-5.2, 8.4, 6.4); this.key.target.position.set(0, 1.6, -0.4);
@@ -458,10 +463,17 @@ export class ThreeRoomRenderer {
     buildParticleSystems(this.three, this.refs);
 
     // Aged tables: eight spare old tables on two rising rows behind the growing benches.
+    // Every pickable group carries userData.roomHit so a true depth-tested ray can tell
+    // which visible table (or foreground plant) lies under the pointer.
     this.clutterLayer = new THREE.Group(); this.three.add(this.clutterLayer);
+    this.bgTableLayer = new THREE.Group(); this.three.add(this.bgTableLayer);
+    this.activeTableLayer = new THREE.Group(); this.three.add(this.activeTableLayer);
+    this._raycaster = new THREE.Raycaster();
     this.bgTables = BG_TABLES.map((t, i) => {
-      const table = createOldWorkTable(1.42 * t.s, 0.84 * t.s, t.topY, i * 5 + 3); table.position.set(t.x, 0, t.z); table.rotation.y = (i % 2 ? 0.07 : -0.06); this.three.add(table);
-      const clutter = createTableClutter(i); clutter.scale.setScalar(t.s * 0.93); clutter.position.set(t.x, t.topY + 0.015, t.z + 0.03); clutter.rotation.y = (i % 2 ? -0.15 : 0.12); this.clutterLayer.add(clutter);
+      const table = createOldWorkTable(1.42 * t.s, 0.84 * t.s, t.topY, i * 5 + 3); table.position.set(t.x, 0, t.z); table.rotation.y = (i % 2 ? 0.07 : -0.06);
+      table.userData.roomHit = { kind: 'table', index: i }; this.bgTableLayer.add(table);
+      const clutter = createTableClutter(i); clutter.scale.setScalar(t.s * 0.93); clutter.position.set(t.x, t.topY + 0.015, t.z + 0.03); clutter.rotation.y = (i % 2 ? -0.15 : 0.12);
+      clutter.userData.roomHit = { kind: 'table', index: i }; this.clutterLayer.add(clutter);
       return { index: i, x: t.x, z: t.z, topY: t.topY, s: t.s, clutter };
     });
     this.activeTables = []; this.activeClutters = []; this._tableCount = -1;
@@ -475,6 +487,12 @@ export class ThreeRoomRenderer {
     const glowMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0xffbf60, transparent: true, opacity: 0.12, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
     this.highlightGlow = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 4.4), glowMat); this.highlightGlow.rotation.x = -Math.PI / 2; this.highlightGlow.position.y = 0.03; this.highlight.add(this.highlightGlow);
     this.highlight.visible = false;
+
+    // Walk-to-table markers: a thin brass ellipse over the framed table and a soft hover ring.
+    const markMat = (opacity) => new THREE.MeshBasicMaterial({ color: 0xffd28a, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+    this.focusMark = new THREE.Mesh(new THREE.TorusGeometry(1, 0.022, 8, 72), markMat(0.6)); this.focusMark.rotation.x = -Math.PI / 2; this.focusMark.renderOrder = 3; this.focusMark.visible = false; this.three.add(this.focusMark);
+    this.hoverMark = new THREE.Mesh(new THREE.TorusGeometry(1, 0.02, 8, 72), markMat(0.78)); this.hoverMark.rotation.x = -Math.PI / 2; this.hoverMark.renderOrder = 4; this.hoverMark.visible = false; this.three.add(this.hoverMark);
+    this.focusLight = new THREE.PointLight(0xffd2a0, 0, 6, 2); this.focusLight.position.set(0, 3, 0); this.three.add(this.focusLight);
 
     // post-processing: bloom makes lamps, embers and glowing plants feel alive
     this.composer = new EffectComposer(this.webgl);
@@ -498,6 +516,85 @@ export class ThreeRoomRenderer {
       this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
       this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     }
+  }
+
+  // ---------- walking the room: overview, an old worktable, or a growing workbench ----------
+  setFocus(focus) {
+    const sig = focus && focus.kind ? `${focus.kind}:${focus.index}` : 'overview';
+    if (sig === this._focusSig) return;
+    this._focusSig = sig;
+    this.focus = focus && focus.kind ? { kind: focus.kind, index: focus.index } : null;
+  }
+
+  setHover(hover) {
+    this._hoverTable = hover && hover.kind ? { kind: hover.kind, index: hover.index } : null;
+  }
+
+  _camGoal(focus, aspect) {
+    // On tall or narrow screens, pull the camera back so the framed subject still fits.
+    const narrow = Math.max(1, 1.55 / Math.max(0.45, aspect || 1.6));
+    if (focus && focus.kind === 'table' && BG_TABLES[focus.index]) {
+      const t = BG_TABLES[focus.index];
+      const look = new THREE.Vector3(t.x * 0.88, t.topY + 0.02, t.z + 0.02);
+      const side = Math.max(-0.85, Math.min(0.85, look.x * 0.14));
+      // A fairly steep look down onto the worktop, so foreground pots and plants slide
+      // out of the lower frame and the junk-strewn table fills the view.
+      const off = new THREE.Vector3(side, 3.0, 2.1).multiplyScalar(Math.pow(narrow, 0.85));
+      return { pos: look.clone().add(off), look };
+    }
+    if (focus && focus.kind === 'bay' && this.layout && this.layout[focus.index]) {
+      const L = this.layout[focus.index];
+      const look = new THREE.Vector3(L.x * 0.92, 1.42, L.z - 0.02);
+      const side = Math.max(-0.8, Math.min(0.8, look.x * 0.17));
+      const off = new THREE.Vector3(side, 2.35, 5.05).multiplyScalar(Math.pow(narrow, 0.8));
+      return { pos: look.clone().add(off), look };
+    }
+    const look = new THREE.Vector3(0, 1.95, -0.5);
+    const off = new THREE.Vector3(0, 1.67, 9.3);
+    if (narrow > 1) { off.multiplyScalar(Math.pow(narrow, 0.7)); look.y += 0.25; look.z -= 0.35; }
+    return { pos: look.clone().add(off), look };
+  }
+
+  _updateCamera(dt) {
+    const goal = this._camGoal(this.focus, this.camera.aspect);
+    const reduce = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const snap = this._frames === 0 || reduce;
+    if (snap) { this._camPos.copy(goal.pos); this._camLook.copy(goal.look); }
+    else { const k = 1 - Math.exp(-Math.min(0.05, Math.max(0.001, dt)) * 4.8); this._camPos.lerp(goal.pos, k); this._camLook.lerp(goal.look, k); }
+    this.camera.position.copy(this._camPos);
+    this.camera.lookAt(this._camLook);
+    this.camera.updateMatrixWorld();
+  }
+
+  _placeTableMark(mesh, target, mul = 1) {
+    if (!target) return false;
+    if (target.kind === 'table') {
+      const t = BG_TABLES[target.index]; if (!t) return false;
+      mesh.position.set(t.x, t.topY + 0.018, t.z + 0.02);
+      mesh.scale.set(0.78 * t.s * mul, 0.47 * t.s * mul, 1);
+      return true;
+    }
+    if (target.kind === 'bay' && this.layout && this.layout[target.index]) {
+      const L = this.layout[target.index], { w, d } = this._tableDims(target.index);
+      mesh.position.set(L.x, ACTIVE_TABLE_H + 0.016, L.z);
+      mesh.scale.set(w * 0.51 * mul, d * 0.51 * mul, 1);
+      return true;
+    }
+    return false;
+  }
+
+  _updateTableMarkers(now) {
+    if (this._placeTableMark(this.hoverMark, this._hoverTable)) {
+      this.hoverMark.visible = true; this.hoverMark.material.opacity = 0.62 + 0.18 * Math.sin(now * 4.5);
+    } else this.hoverMark.visible = false;
+    let lightGoal = 0, lx = 0, ly = 3, lz = 0;
+    if (this._placeTableMark(this.focusMark, this.focus, 1.025)) {
+      this.focusMark.visible = true; this.focusMark.material.opacity = 0.48 + 0.15 * Math.sin(now * 2.4);
+      if (this.focus.kind === 'table') { const t = BG_TABLES[this.focus.index]; lx = t.x; ly = t.topY + 1.3; lz = t.z + 0.9; lightGoal = 2.2; }
+      else { const L = this.layout[this.focus.index]; lx = L.x; ly = 2.1; lz = L.z + 1.0; lightGoal = 2.1; }
+    } else this.focusMark.visible = false;
+    this.focusLight.position.set(lx, ly, lz);
+    this.focusLight.intensity += (lightGoal - this.focusLight.intensity) * Math.min(1, 0.14);
   }
 
   _applyWeather(weatherId, cfg) {
@@ -540,15 +637,16 @@ export class ThreeRoomRenderer {
   _ensureActiveTables(n) {
     if (this._tableCount === n) return;
     this._tableCount = n;
-    for (const t of this.activeTables) { this.three.remove(t); disposeGroup(t); }
+    for (const t of this.activeTables) { this.activeTableLayer.remove(t); disposeGroup(t); }
     for (const c of this.activeClutters) { this.clutterLayer.remove(c); disposeGroup(c); }
     this.activeTables = []; this.activeClutters = [];
     for (let i = 0; i < n; i++) {
       const L = this.layout[i], { w, d } = this._tableDims(i);
       const table = createOldWorkTable(w, d, ACTIVE_TABLE_H, i * 3 + 11);
       table.position.set(L.x, 0, L.z); table.rotation.y = ((i % 3) - 1) * 0.018;
-      this.three.add(table); this.activeTables.push(table);
-      const g = new THREE.Group(); g.position.set(L.x, ACTIVE_TABLE_H, L.z);
+      table.userData.roomHit = { kind: 'bay', index: i };
+      this.activeTableLayer.add(table); this.activeTables.push(table);
+      const g = new THREE.Group(); g.position.set(L.x, ACTIVE_TABLE_H, L.z); g.userData.roomHit = { kind: 'bay', index: i };
       const j1 = createDeskJunkModel(0); j1.position.set(-(w / 2 - 0.36), 0.012, d / 2 - 0.25); j1.rotation.y = 0.7; j1.scale.setScalar(0.9 * L.s); g.add(j1);
       const j2 = createDeskJunkModel(2); j2.position.set(w / 2 - 0.4, 0.012, d / 2 - 0.25); j2.rotation.y = -0.55; j2.scale.setScalar(0.92 * L.s); g.add(j2);
       this.clutterLayer.add(g); this.activeClutters.push(g);
@@ -585,6 +683,7 @@ export class ThreeRoomRenderer {
         const sc = buildScene(s, cfg, i, { room: true });
         const group = faceSceneToGroup(sc, { scale: L.s, cast: true, receive: true });
         group.position.set(L.x, ACTIVE_TABLE_H, L.z);
+        group.userData.roomHit = { kind: 'bay', index: i };
         this.bayLayer.add(group);
         bay = { sig, group, height: ACTIVE_TABLE_H + Math.max(1.55, sc.topY) * L.s, x: L.x, z: L.z, s: L.s };
         this.bays[i] = bay;
@@ -688,9 +787,61 @@ export class ThreeRoomRenderer {
     return best;
   }
 
-  draw(state, selected, t) {
+  // Projected hit circles for the eight old tables and the growing workbenches, so a
+  // click (or hover) anywhere on a table can walk the camera over to it.
+  _computeTableSpots() {
+    const w = this._size.w, h = this._size.h; if (!w || !h) { this.tableSpots = []; return; }
+    const focal = (h / 2) / Math.tan((this.camera.fov * Math.PI) / 360);
+    const proj = (x, y, z, r) => {
+      this._v.set(x, y, z); const depth = this._v.distanceTo(this.camera.position); this._v.project(this.camera);
+      return { x: (this._v.x * 0.5 + 0.5) * w, y: (-this._v.y * 0.5 + 0.5) * h, px: Math.max(16, (r * focal) / Math.max(1, depth)), depth, inFront: this._v.z < 1 };
+    };
+    const spots = [];
+    for (const t of this.bgTables) { const p = proj(t.x, t.topY - 0.02, t.z + 0.05, 0.74 * t.s); if (p.inFront) spots.push({ kind: 'table', index: t.index, ...p }); }
+    for (let i = 0; i < this.activeTables.length; i++) {
+      const L = this.layout[i], { w: tw, d: td } = this._tableDims(i);
+      const p = proj(L.x, ACTIVE_TABLE_H - 0.04, L.z + 0.05, Math.min(tw * 0.46, td * 0.7)); if (p.inFront) spots.push({ kind: 'bay', index: i, ...p });
+    }
+    this.tableSpots = spots;
+  }
+
+  tableAt(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect(), x = clientX - rect.left, y = clientY - rect.top;
+    let best = null;
+    for (const sp of this.tableSpots) {
+      const d = Math.hypot(x - sp.x, y - sp.y) / Math.max(14, sp.px);
+      if (d > 1) continue;
+      if (!best || d < best.d - 0.02 || (Math.abs(d - best.d) <= 0.02 && sp.depth < best.depth)) best = { ...sp, d };
+    }
+    return best;
+  }
+
+  // Depth-tested pick against the real meshes. Returns the visible table or foreground
+  // plant under the pointer, or null when the click lands on floor, wall or boiler.
+  pickTable(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const nx = ((clientX - rect.left) / rect.width) * 2 - 1, ny = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this._raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
+    const roots = [this.bgTableLayer, this.activeTableLayer, this.bayLayer, this.clutterLayer].filter(Boolean);
+    const hits = this._raycaster.intersectObjects(roots, true);
+    for (const h of hits) {
+      let o = h.object, hidden = false, tag = null;
+      while (o) {
+        if (o.visible === false) { hidden = true; break; }
+        if (!tag && o.userData && o.userData.roomHit) tag = o.userData.roomHit;
+        o = o.parent;
+      }
+      if (hidden || !tag) continue;
+      return { kind: tag.kind, index: tag.index, distance: h.distance };
+    }
+    return null;
+  }
+
+  draw(state, selected, t, focus) {
     if (!state || !this.canvas || !this.canvas.isConnected) return;
     this._resize();
+    this.setFocus(focus);
     const now = Number.isFinite(t) ? t : performance.now() / 1000;
     const dt = Math.min(0.05, Math.max(0.001, now - (this._lastT || now))); this._lastT = now;
     this._applyWeather(state.weather, this.config);
@@ -700,6 +851,7 @@ export class ThreeRoomRenderer {
     const look = this.look || WEATHER_LOOK.fair;
     this._updateBoiler(state, now);
     this._updateWeatherFx(now, dt);
+    this._updateCamera(dt);
 
     // lamps breathe warm light; storm lightning briefly flashes
     const refs = this.refs;
@@ -714,9 +866,11 @@ export class ThreeRoomRenderer {
     // highlight ring pulse
     if (this.highlight.visible) { this.highlightRing.material.opacity = 0.56 + 0.18 * Math.sin(now * 2.6); this.highlightGlow.material.opacity = 0.095 + 0.04 * Math.sin(now * 2.6); }
 
-    this.camera.updateMatrixWorld();
     this._computeBedRects();
     this._computeClutterSpots();
+    this._computeTableSpots();
+    this._updateTableMarkers(now);
+    this._frames++;
     this.composer.render();
   }
 }
