@@ -106,6 +106,11 @@ export class ThreeCloseupRenderer {
 
     // pointer state shared with ui.js
     this.yaw = 0; this.targetYaw = 0; this.pitch = 0.18; this.targetPitch = 0.18;
+    // View controls: the plant sits on a turntable, the camera can be raised or lowered,
+    // and the whole close-up can be zoomed in on the pot and leaves.
+    this.zoom = 1; this.targetZoom = 1; this.zoomMin = 0.65; this.zoomMax = 1.6;
+    this.yawLimit = Math.PI; this.pitchMin = -0.05; this.pitchMax = 0.68;
+    this.spinYaw = 0; this.spinPitch = 0; this._lastNow = 0;
     this.openAt = performance.now(); this.closingAt = null;
     this.reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.projectedHotspots = []; this.hoverId = null; this.cssW = 1; this.cssH = 1;
@@ -115,7 +120,24 @@ export class ThreeCloseupRenderer {
   }
 
   get hotspots() { return this.scene ? this.scene.hotspots : []; }
-  resetView() { this.targetYaw = 0; this.targetPitch = 0.18; }
+  clampOrbit(yaw, pitch) {
+    return {
+      yaw: Math.max(-this.yawLimit, Math.min(this.yawLimit, yaw)),
+      pitch: Math.max(this.pitchMin, Math.min(this.pitchMax, pitch)),
+    };
+  }
+  orbitTo(yaw, pitch) { const o = this.clampOrbit(yaw, pitch); this.targetYaw = o.yaw; this.targetPitch = o.pitch; }
+  nudgeOrbit(dYaw, dPitch) { this.spinYaw = 0; this.spinPitch = 0; this.orbitTo(this.targetYaw + dYaw, this.targetPitch + dPitch); }
+  impulseOrbit(vYaw, vPitch) {
+    if (this.reduced) return;
+    this.spinYaw = Math.max(-3.4, Math.min(3.4, vYaw));
+    this.spinPitch = Math.max(-1.4, Math.min(1.4, vPitch));
+  }
+  stopOrbit() { this.spinYaw = 0; this.spinPitch = 0; }
+  clampZoom(z) { return Math.max(this.zoomMin, Math.min(this.zoomMax, z)); }
+  setZoom(z) { this.targetZoom = this.clampZoom(z); return this.targetZoom; }
+  zoomBy(f) { this.targetZoom = this.clampZoom(this.targetZoom * f); return this.targetZoom; }
+  resetView() { this.targetYaw = 0; this.targetPitch = 0.18; this.targetZoom = 1; this.stopOrbit(); }
   startClosing() { if (!this.closingAt) this.closingAt = performance.now(); }
 
   // The tool-first hotspot set: desk tools (world-fixed) + targets on the
@@ -280,8 +302,18 @@ export class ThreeCloseupRenderer {
     if (!this.canvas || !this.canvas.isConnected) return;
     this._resize();
     if (closing) { if (!this.closingAt) this.closingAt = now; } else this.closingAt = null;
+    // Coasting after a flick of the drag, then ease the turntable and camera toward their targets.
+    const vdt = Math.min(0.05, Math.max(0.001, (now - (this._lastNow || now)) / 1000)); this._lastNow = now;
+    if (!this.reduced && (Math.abs(this.spinYaw) > 0.004 || Math.abs(this.spinPitch) > 0.004)) {
+      this.targetYaw = Math.max(-this.yawLimit, Math.min(this.yawLimit, this.targetYaw + this.spinYaw * vdt));
+      this.targetPitch = Math.max(this.pitchMin, Math.min(this.pitchMax, this.targetPitch + this.spinPitch * vdt));
+      const decay = Math.exp(-vdt * 4.4); this.spinYaw *= decay; this.spinPitch *= decay;
+      if (Math.abs(this.targetYaw) >= this.yawLimit) this.spinYaw = 0;
+      if (this.targetPitch <= this.pitchMin || this.targetPitch >= this.pitchMax) this.spinPitch = 0;
+    } else { this.spinYaw = 0; this.spinPitch = 0; }
     this.yaw += (this.targetYaw - this.yaw) * 0.18;
     this.pitch += (this.targetPitch - this.pitch) * 0.16;
+    this.zoom += (this.targetZoom - this.zoom) * 0.16;
     const sc = this.ensure(state, bedIndex);
     if (!sc.faces.length) return;
     this.root.rotation.y = this.yaw;
@@ -289,7 +321,8 @@ export class ThreeCloseupRenderer {
     // camera: object-per-turn on root, camera raised by pitch. The distance is
     // pulled back a little more than before so the whole tool desk is in view.
     const openT = this.reduced ? 1 : easeOut(clamp01((now - this.openAt) / 680));
-    const finalDist = (5.45 + clamp01((sc.topY - 1.3) * 0.45) * 1.55) * 1.36;
+    const fitDist = (5.45 + clamp01((sc.topY - 1.3) * 0.45) * 1.55) * 1.36;
+    const finalDist = fitDist / Math.max(0.3, this.zoom);
     let dist = THREE.MathUtils.lerp(14.2, finalDist, openT);
     if (closing) { const ct = clamp01((now - this.closingAt) / (this.reduced ? 40 : 390)); dist = THREE.MathUtils.lerp(finalDist, 14.2, smooth(ct)); }
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
@@ -340,7 +373,9 @@ export class ThreeCloseupRenderer {
         animKind = this.heldAnim.kind; tt = clamp01((now - this.heldAnim.start) / this.heldAnim.dur); wig = Math.sin(tt * Math.PI);
         if (tt >= 1) { this.heldAnim = null; animKind = null; }
       }
-      if (animKind === 'water') { const pour = Math.sin(Math.min(1, tt * 1.15) * Math.PI); rz += pour * 1.05; rx += pour * 0.3; x += pour * 0.11; y -= pour * 0.03; }
+      // Pour by tipping the spout (+x) DOWN through a clockwise tilt; the can lifts a little and
+      // leans over the pot instead of waving its spout in the air.
+      if (animKind === 'water') { const pour = Math.sin(Math.min(1, tt * 1.15) * Math.PI); rz -= pour * 1.3; rx -= pour * 0.14; x -= pour * 0.1; y += pour * 0.02; }
       else if (animKind === 'mist') { rx -= wig * 0.22; x -= wig * 0.08; y += wig * 0.02; scale *= 1 - 0.035 * Math.sin(tt * Math.PI * 6); }
       else if (animKind === 'cutting') { rz -= wig * 0.18; ry += wig * 0.5; x += wig * 0.09; y -= wig * 0.05; }
       else if (animKind === 'seed') { rz -= wig * 0.85; rx += wig * 0.2; x += wig * 0.08; y += Math.abs(Math.sin(tt * Math.PI * 5)) * 0.025; }
@@ -353,7 +388,7 @@ export class ThreeCloseupRenderer {
       const parts = selModel.held.userData.parts || {};
       for (const arm of parts.arms) { const snip = animKind === 'cutting' ? Math.pow(Math.sin(tt * Math.PI * 3), 2) : 0; arm.mesh.rotation.y = arm.sgn * (0.2 - 0.195 * snip); }
       if (parts.bulb) { const sq = animKind === 'mist' ? Math.pow(Math.sin(tt * Math.PI * 3), 2) : 0; parts.bulb.scale.set(1.15 * (1 - 0.28 * sq), 0.85 * (1 + 0.12 * sq), 1); }
-      if (parts.rose) { const pour = animKind === 'water' ? Math.sin(Math.min(1, tt * 1.15) * Math.PI) : 0; parts.rose.rotation.z = -0.78 + pour * 0.34 + pour * Math.sin(tt * Math.PI * 6) * 0.05; }
+      if (parts.rose) { const pour = animKind === 'water' ? Math.sin(Math.min(1, tt * 1.15) * Math.PI) : 0; parts.rose.rotation.z = -0.78 - pour * 0.12 + pour * Math.sin(tt * Math.PI * 6) * 0.045; }
     }
 
     this.composer.render();

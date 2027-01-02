@@ -50,7 +50,7 @@ async function start() {
     app.state = newGame(config, opts);
     if (penName && !app.state.share.displayName) app.state.share.displayName = penName;
     app.view = 'glasshouse'; app.selectedBed = 0; app.instrument = null; app.arcadeTab = 'stall';
-    app.modal = null; app.capture = null;
+    app.modal = null; app.capture = null; app.shopSel = null; app.shopDrawer = false;
     app.clearInvite();
     writeSave(config.save.key, app.state);
     app.ui.render();

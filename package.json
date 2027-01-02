@@ -5,7 +5,7 @@
   "type": "module",
   "description": "The Glasshouse — a Victorian steampunk conservatory management game in plain HTML, CSS and vanilla JS.",
   "scripts": {
-    "test": "node --test tests/rules.test.mjs tests/share.test.mjs tests/mechanics.test.mjs tests/tools.test.mjs tests/room.test.mjs",
+    "test": "node --test tests/rules.test.mjs tests/share.test.mjs tests/mechanics.test.mjs tests/tools.test.mjs tests/room.test.mjs tests/shops.test.mjs",
     "serve": "python -m http.server 8010"
   }
 }

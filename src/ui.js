@@ -9,6 +9,8 @@ import { ThreeRoomRenderer } from './three-render.js';
 import { ThreeCloseupRenderer } from './closeup-three.js';
 import { toolActionFor, performToolAction } from './closeup-tools.js';
 import { OLD_TABLES, stepIndex, oldTableTidied, tidyOldTable, tidyWorkbench, tidyDeskPiece } from './room-logic.js';
+import { ThreeShopRenderer } from './shops-three.js';
+import { KEEPER_ORDER, SHOP_BLURB, computeHotspots, keeperAvailable, stepKeeper, hotspotLabel, hotspotCta, itemDescription as shopItemDescription } from './shop-logic.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const roman = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -57,13 +59,16 @@ export class UI {
     document.addEventListener('click', (e) => this._onClick(e));
     document.addEventListener('change', (e) => this._onChange(e));
     document.addEventListener('keydown', (e) => this._onKey(e));
+    this._closeupPointers = new Map(); this._closeupPinch = null; this._closeupZoomPct = null;
     window.addEventListener('pointerdown', (e) => this._onCloseupPointerDown(e));
     window.addEventListener('pointermove', (e) => this._onCloseupPointerMove(e));
     window.addEventListener('pointermove', (e) => this._onRoomPointerMove(e));
+    window.addEventListener('pointermove', (e) => this._onShopPointerMove(e));
     window.addEventListener('pointerup', (e) => this._onCloseupPointerUp(e));
     window.addEventListener('pointercancel', (e) => this._onCloseupCancel(e));
-    document.addEventListener('mouseleave', () => this._hideRoomHover());
-    this._roomHover = null;
+    window.addEventListener('wheel', (e) => this._onCloseupWheel(e), { passive: false });
+    document.addEventListener('mouseleave', () => { this._hideRoomHover(); this._onShopPointerMove(null); });
+    this._roomHover = null; this._shopHover = null; this._shopFlashToken = 0; this._shopFlashTimer = null;
     requestAnimationFrame(this._raf);
   }
 
@@ -86,6 +91,23 @@ export class UI {
         }
       }
     }
+    // The 3D Arcade shops share one canvas and renderer; each keeper's diorama is built when you step inside.
+    if (app.state && app.view === 'arcade' && app.arcadeFull !== false && !this._threeShopUnavailable) {
+      const cv = document.getElementById('shop-canvas');
+      if (cv) {
+        try {
+          const r = this._ensureShopRenderer(cv);
+          const sel = app.shopSel && app.shopSel.keeper === this._shopKeeper() ? app.shopSel.id : null;
+          r.selectedId = sel;
+          r.draw(app.state, this._shopKeeper(), t);
+        } catch (err) {
+          // No WebGL, or the context was lost: fall back to the plain ledger view so the shops still work.
+          this._threeShopUnavailable = true; this.shopRenderer = null; this._shopHover = null;
+          app.shopDrawer = false;
+          try { this.render(); } catch (e2) { /* leave to next frame */ }
+        }
+      }
+    }
     if (app.capture) this._drawCapture();
     if (app.closeup && this.closeupRenderer && this.closeupRenderer.canvas && this.closeupRenderer.canvas.isConnected) {
       try { this.closeupRenderer.draw(app.state, app.closeup.bedIndex, now, !!app.closeup.closing); }
@@ -95,6 +117,7 @@ export class UI {
           try { const fresh = this._replaceCanvas(this.closeupRenderer.canvas); this.closeupRenderer = new CloseupRenderer(fresh, app.config); this.closeupRenderer.draw(app.state, app.closeup.bedIndex, now, !!app.closeup.closing); } catch (e2) { /* leave to next frame */ }
         }
       }
+      this._syncCloseupViewUi();
     }
     requestAnimationFrame(this._raf);
   }
@@ -236,6 +259,94 @@ export class UI {
     return r;
   }
 
+  // ---------- the 3D Arcade shops ----------
+  _ensureShopRenderer(cv) {
+    if (this.shopRenderer && this.shopRenderer.canvas === cv) return this.shopRenderer;
+    // The old canvas was replaced (plain view, then back): release its WebGL context before making a new one.
+    if (this.shopRenderer && this.shopRenderer.webgl) { try { this.shopRenderer.webgl.dispose(); } catch (err) { /* ignore */ } }
+    this.shopRenderer = new ThreeShopRenderer(cv, this.app.config);
+    this._shopHover = null;
+    return this.shopRenderer;
+  }
+
+  _shopFlash(text, kind = '') {
+    const el = document.getElementById('shop-flash'); if (!el) return;
+    const token = ++this._shopFlashToken;
+    el.textContent = text; el.className = `shop-flash show ${kind}`;
+    clearTimeout(this._shopFlashTimer);
+    this._shopFlashTimer = setTimeout(() => { if (this._shopFlashToken === token && el.isConnected) el.className = 'shop-flash'; }, 2800);
+  }
+
+  _paintShopFocus(hs) {
+    const el = document.getElementById('shop-focus'); if (!el) return;
+    el.innerHTML = this._shopFocusCard(hs || null, this._shopKeeper());
+  }
+
+  // A quick fingerprint of everything a shop click can change; used to tell whether
+  // an action really did something before flashing its success line.
+  _shopStateSig() {
+    const s = this.app.state;
+    const stock = Object.values(s.shop && s.shop.stock ? s.shop.stock : {}).flatMap((o) => Object.values(o || {})).join(',');
+    return [s.coins, s.reknown, s.favour, s.heat, s.day, (s.beds || []).map((b) => (b.plant ? 1 : 0)).join(''), stock, JSON.stringify(s.inventory && s.inventory.items || {}), JSON.stringify(s.tools || {}), (s.cuttings || []).length, JSON.stringify(s.parts || {}), (s.seeds || []).length, s.boiler ? s.boiler.coal : 0, s.boiler ? s.boiler.pressure : 0].join('|');
+  }
+
+  _onShopPointerMove(e) {
+    const app = this.app, r = this.shopRenderer;
+    if (!app || !app.state || app.view !== 'arcade' || app.arcadeFull === false || !r || !r.canvas) { if (this._shopHover) this._shopHover = null; return; }
+    const keeper = this._shopKeeper();
+    const onCanvas = !!(e && e.target && e.target.id === 'shop-canvas' && e.target === r.canvas);
+    if (!onCanvas) {
+      r.pointerU = 0.5; r.pointerV = 0.5;
+      if (this._shopHover) {
+        this._shopHover = null; r.hoverId = null;
+        const sel = app.shopSel && app.shopSel.keeper === keeper ? r.hot.find((h) => h.id === app.shopSel.id) : null;
+        this._paintShopFocus(sel || null);
+      }
+      return;
+    }
+    const rect = r.canvas.getBoundingClientRect();
+    if (rect.width && rect.height) { r.pointerU = (e.clientX - rect.left) / rect.width; r.pointerV = (e.clientY - rect.top) / rect.height; }
+    const hs = r.pick(e.clientX, e.clientY);
+    const id = hs ? hs.id : null;
+    r.hoverId = id;
+    r.canvas.style.cursor = hs ? (hs.act ? (hs.enabled ? 'pointer' : 'not-allowed') : 'help') : 'default';
+    if (id !== this._shopHover) {
+      this._shopHover = id;
+      const sel = !hs && app.shopSel && app.shopSel.keeper === keeper ? r.hot.find((h) => h.id === app.shopSel.id) : null;
+      this._paintShopFocus(hs || sel || null);
+    }
+  }
+
+  _onShopCanvasClick(e) {
+    const app = this.app, r = this.shopRenderer;
+    if (!r || r.canvas !== e.target || typeof r.pick !== 'function') return;
+    const hs = r.pick(e.clientX, e.clientY);
+    if (hs) this._shopActivate(hs);
+  }
+
+  // Clicking goods on the counter performs the same action as the matching ledger button.
+  _shopActivate(hs) {
+    const app = this.app, r = this.shopRenderer, s = app.state;
+    if (!hs) return;
+    const keeper = this._shopKeeper();
+    const select = (id) => {
+      app.shopSel = id ? { keeper, id } : null;
+      if (r) r.selectedId = id || null;
+      // Read the card from fresh rule state, not from the renderer's list, which is rebuilt on the next frame.
+      const cur = id ? computeHotspots(s, app.config, keeper).find((h) => h.id === id) || null : null;
+      this._paintShopFocus(cur);
+    };
+    if (!hs.act) { select(hs.id); return; }
+    if (!hs.enabled) { select(hs.id); this._shopFlash(hs.reason || 'Nothing can be done with that just now.', 'warn'); return; }
+    const before = this._shopStateSig();
+    this._act({ dataset: { ...hs.act }, disabled: false, tagName: 'SPAN' }, { detail: 1, clientX: 0, clientY: 0 });
+    const changed = this._shopStateSig() !== before;
+    if (changed) this._shopFlash(hs.say || 'Done.', 'ok');
+    // After a purchase the goods usually stay on the counter (with less stock or dimmed),
+    // so keep them selected and refresh the card with their new state.
+    select(hs.id);
+  }
+
   // ---------- top-level render ----------
   render() {
     const app = this.app, cfg = app.config, s = app.state;
@@ -249,13 +360,20 @@ export class UI {
     if (unlocked(s, cfg, 'patron') && !s.patron) { R.ensurePatron(s, cfg); if (app.silentSave) app.silentSave(); }
     const view = document.getElementById('view');
     const fullRoom = app.view === 'glasshouse' && app.roomFull !== false;
+    const fullShop = app.view === 'arcade' && app.arcadeFull !== false && !this._threeShopUnavailable;
     document.body.classList.toggle('room-full', fullRoom);
+    document.body.classList.toggle('shop-full', fullShop);
     const oldDrawer = document.getElementById('gh-drawer');
     const drawerScroll = oldDrawer ? oldDrawer.scrollTop : 0;
+    const oldShopDrawer = document.getElementById('shop-drawer');
+    const shopDrawerScroll = oldShopDrawer ? oldShopDrawer.scrollTop : 0;
     this._hideRoomHover();
-    // Keep the single WebGL canvas alive across renders and view switches. The room
-    // renderer then keeps its GPU buffers, camera position and walk-to-table glide.
+    if (app.view !== 'arcade') this._shopHover = null;
+    // Keep the single WebGL canvases alive across renders and view switches. The room
+    // renderer then keeps its GPU buffers, camera position and walk-to-table glide;
+    // the shop renderer keeps the current keeper's built diorama.
     const keepCanvas = this.renderer && this.renderer.canvas && this.renderer.canvas.id === 'room-canvas' ? this.renderer.canvas : null;
+    const keepShopCanvas = this.shopRenderer && this.shopRenderer.canvas && this.shopRenderer.canvas.id === 'shop-canvas' ? this.shopRenderer.canvas : null;
     document.getElementById('topbar').innerHTML = this.renderTopbar();
     document.getElementById('nav').innerHTML = this.renderNav();
     document.getElementById('alerts').innerHTML = this.renderAlerts();
@@ -268,13 +386,31 @@ export class UI {
         fresh.replaceWith(keepCanvas);
       }
     }
+    if (keepShopCanvas && app.view === 'arcade') {
+      const fresh = view.querySelector('.shop-canvas-wrap #shop-canvas');
+      if (fresh && fresh !== keepShopCanvas) { fresh.replaceWith(keepShopCanvas); }
+    }
     document.getElementById('modal-root').innerHTML = this.renderModal();
     document.getElementById('toast-root').innerHTML = this.renderToast();
     if (fullRoom) {
       const d = document.getElementById('gh-drawer');
       if (d) d.scrollTop = drawerScroll;
     }
+    if (fullShop) {
+      const d = document.getElementById('shop-drawer');
+      if (d) d.scrollTop = shopDrawerScroll;
+    }
     this._renderCloseup();
+  }
+
+  // The Daily strength monitor that sits at the top of every screen: one lit pip per
+  // intervention still in hand today. It is the same rule values as the care panel's card.
+  strengthMonitorHtml(cls = '') {
+    const { config: cfg, state: s } = this.app;
+    const max = R.dayCapacity(s, cfg), left = R.actionsLeft(s, cfg);
+    const pips = Array.from({ length: max }, (_, k) => `<span class="pip${k < left ? ' filled' : ''}"></span>`).join('');
+    const label = `Daily strength: ${left} of ${max} interventions left today`;
+    return `<div class="res strength${cls ? ' ' + cls : ''}${left <= 0 ? ' spent' : ''}" role="status" aria-label="${label}" title="${label}"><span class="res-label">Strength</span><span class="strength-top"><span class="pips">${pips}</span><span class="strength-count">${left} / ${max}</span></span></div>`;
   }
 
   renderTopbar() {
@@ -295,6 +431,7 @@ export class UI {
         <div class="res coins"><span class="res-label">Sovereigns</span><span class="res-value">${fmt(s.coins)}</span></div>
         <div class="res reknown"><span class="res-label">Reknown</span><span class="res-value">${fmt(Math.floor(s.reknown))}</span></div>
         <div class="res insight"><span class="res-label">Insight</span><span class="res-value">${fmt(s.insight.total)}<span class="sub">· ${esc(rank.name)}</span></span></div>
+        ${this.strengthMonitorHtml()}
         ${showHeat ? `<div class="res favour"><span class="res-label">Favour</span><span class="res-value">${fmt(s.favour)}</span></div>
         <div class="res heat"><span class="res-label">Heat</span><span class="res-value">${one(s.heat)}</span></div>` : ''}
       </div>
@@ -429,6 +566,7 @@ export class UI {
         <div class="res coins"><span class="res-label">Sovereigns</span><span class="res-value">${fmt(s.coins)}</span></div>
         <div class="res reknown"><span class="res-label">Reknown</span><span class="res-value">${fmt(Math.floor(s.reknown))}</span></div>
         <div class="res insight"><span class="res-label">Insight</span><span class="res-value">${fmt(s.insight.total)}<span class="sub">· ${esc(rank.name)}</span></span></div>
+        ${this.strengthMonitorHtml('gh-strength')}
         ${showHeat ? `<div class="res favour"><span class="res-label">Favour</span><span class="res-value">${fmt(s.favour)}</span></div><div class="res heat"><span class="res-label">Heat</span><span class="res-value">${one(s.heat)}</span></div>` : ''}
       </div>
       <nav class="gh-nav" aria-label="Other glasshouse views">${tabs.map(([id, label, badge]) => `<button class="gh-nav-btn" data-action="nav" data-view="${id}">${label}${badge}</button>`).join('')}</nav>
@@ -830,19 +968,7 @@ export class UI {
   }
 
   // ---------- arcade ----------
-  itemDescription(cfg, s, item) {
-    const kind = item.kind;
-    if (kind === 'item') return cfg.items[item.itemId] ? cfg.items[item.itemId].desc : '';
-    if (kind === 'tool') return cfg.tools[item.toolId] ? cfg.tools[item.toolId].desc : '';
-    if (kind === 'coal') return `${item.qty} lumps of good black coal for the firebox.`;
-    if (kind === 'seed' || kind === 'illegalSeed') {
-      const sp = cfg.species[item.species];
-      const board = kind === 'seed' && unlocked(s, cfg, 'priceBoard') ? ` Guide price ${sp.guidePrice} sovereigns.` : '';
-      return `${sp.latin}. ${sp.mechanic} Grows in ${sp.growthPerDay} growth a day.${board}`;
-    }
-    if (kind === 'service') return `A boiler overhaul: +${item.amount} steam pressure at once.`;
-    return '';
-  }
+  itemDescription(cfg, s, item) { return shopItemDescription(cfg, s, item); }
 
   stockRows(keeperId) {
     const { config: cfg, state: s } = this.app;
@@ -868,9 +994,12 @@ export class UI {
   }
 
   renderArcade() {
+    // The Arcade opens as a row of full-screen, walk-in 3D shops; the plain ledger page
+    // remains one click away (Plain view) and as the fallback if WebGL cannot start.
+    if (this.app.arcadeFull !== false && !this._threeShopUnavailable) return this.renderArcadeFull();
     const { config: cfg, state: s } = this.app;
     const rank = rankFor(s.insight.total, cfg).n;
-    const order = ['stall', 'apothecary', 'seedsman', 'blacksmith', 'graftworks', 'patron', 'fence'];
+    const order = KEEPER_ORDER;
     let tab = this.app.arcadeTab || 'stall';
     if (!order.includes(tab)) tab = 'stall';
     const keeper = cfg.shops.list[tab];
@@ -879,6 +1008,136 @@ export class UI {
       const k = cfg.shops.list[id]; const locked = rank < k.rankReq;
       return `<button class="arcade-tab${tab === id ? ' active' : ''}${locked ? ' locked' : ''}" data-action="arcade-tab" data-tab="${id}">${esc(k.tab || k.name)}${locked ? ` · R${k.rankReq}` : ''}</button>`;
     }).join('');
+    return `<div class="view-head"><div class="view-head-row"><div><h1 class="view-title">The Arcade</h1><div class="view-sub">Shops under iron and glass. Stock restocks on the show cycle${s.day >= s.shop.restockDay ? '' : ` — next on Day ${s.shop.restockDay}`}. Each keeper remembers how they have been treated.</div></div><button class="btn small arcade-3d-btn" data-action="toggle-arcade-full" title="Walk into the shops in 3D">✦ Visit the shops in 3D</button></div></div>
+      <div class="arcade-tabs" role="tablist" aria-label="Keepers">${tabs}</div>
+      <section class="card arcade-card" role="tabpanel">${this._arcadeInner(tab)}</section>`;
+  }
+
+  // The keeper whose shop should be shown: the chosen tab if it is unlocked, else the stall.
+  _shopKeeper() {
+    const app = this.app, s = app.state, cfg = app.config;
+    const tab = app.arcadeTab || 'stall';
+    if (!KEEPER_ORDER.includes(tab)) return 'stall';
+    return keeperAvailable(s, cfg, tab) ? tab : 'stall';
+  }
+
+  // Full-screen 3D Arcade: one lit shop diorama per keeper, a clickable counter, and a
+  // slide-in ledger carrying every stock row and trade button that the plain view has.
+  renderArcadeFull() {
+    const app = this.app, cfg = app.config, s = app.state;
+    const keeperId = this._shopKeeper(); app.arcadeTab = keeperId;
+    const k = cfg.shops.list[keeperId];
+    const sel = app.shopSel && app.shopSel.keeper === keeperId ? computeHotspots(s, cfg, keeperId).find((h) => h.id === app.shopSel.id) || null : null;
+    if (!sel) app.shopSel = null;
+    return `<div class="shop-stage gh-stage" data-drawer="${app.shopDrawer ? 'open' : 'closed'}" data-keeper="${keeperId}">
+      <div class="room-canvas-wrap gh-canvas-wrap shop-canvas-wrap"><canvas id="shop-canvas" width="1120" height="640" aria-label="The ${esc(k.name)} in 3D. Click goods on the counter to buy or sell them. Left and right arrows walk between shops; the ledger lists everything in text."></canvas></div>
+      <div class="gh-vignette" aria-hidden="true"></div>
+      ${this.renderShopHud(k)}
+      <div class="shop-flash" id="shop-flash" aria-live="polite"></div>
+      <div class="gh-bottom shop-bottom">
+        <div class="gh-focus shop-focus" id="shop-focus" aria-live="polite">${this._shopFocusCard(sel, keeperId)}</div>
+        <div class="gh-tables shop-tabs" role="tablist" aria-label="Shops">${this.renderShopTabs(keeperId)}</div>
+      </div>
+      ${app.shopDrawer ? this.renderShopDrawer(keeperId) : ''}
+      <div id="gh-hover" class="gh-hover" hidden><span class="gh-hover-where"></span><b class="gh-hover-label"></b></div>
+    </div>`;
+  }
+
+  renderShopHud(k) {
+    const { config: cfg, state: s } = this.app;
+    const rank = rankFor(s.insight.total, cfg), w = R.weatherNow(s, cfg);
+    const showHeat = unlocked(s, cfg, 'blackMarket') || s.heat > 0 || s.favour > 0;
+    const drawer = !!this.app.shopDrawer;
+    const tabs = [['glasshouse', 'Glasshouse', ''], ['show', 'Show', ''], ['post', 'Post', ''], ['bench', 'Bench', ''], ['ladder', 'Ladder', '']];
+    return `<header class="gh-hud shop-hud" aria-label="Arcade overview">
+      <div class="gh-hud-brand">
+        <div class="brand"><div class="brand-mark" aria-hidden="true">✦</div><div><div class="brand-title">The Arcade</div><div class="brand-sub">${esc(k.name)} · ${esc(k.keeper || 'Shops under iron and glass')}</div></div></div>
+        <div class="gh-hud-clock"><div class="clock-day"><strong>Day ${s.day}</strong> · ${esc(w.label)} · ${esc(rank.name)}</div><div class="forecast">${s.day >= s.shop.restockDay ? 'Stock is fresh today' : `Restocks on Day ${s.shop.restockDay}`} · ${esc(k.tagline || '')}</div></div>
+      </div>
+      <div class="res-group gh-res" aria-label="Resources">
+        <div class="res coins"><span class="res-label">Sovereigns</span><span class="res-value">${fmt(s.coins)}</span></div>
+        <div class="res reknown"><span class="res-label">Reknown</span><span class="res-value">${fmt(Math.floor(s.reknown))}</span></div>
+        <div class="res insight"><span class="res-label">Insight</span><span class="res-value">${fmt(s.insight.total)}<span class="sub">· ${esc(rank.name)}</span></span></div>
+        ${this.strengthMonitorHtml('gh-strength')}
+        ${showHeat ? `<div class="res favour"><span class="res-label">Favour</span><span class="res-value">${fmt(s.favour)}</span></div><div class="res heat"><span class="res-label">Heat</span><span class="res-value">${one(s.heat)}</span></div>` : ''}
+      </div>
+      <nav class="gh-nav" aria-label="Other glasshouse views">${tabs.map(([id, label]) => `<button class="gh-nav-btn" data-action="nav" data-view="${id}">${label}</button>`).join('')}</nav>
+      <div class="gh-hud-actions">
+        <button class="gh-pill${drawer ? ' active' : ''}" data-action="shop-ledger" aria-expanded="${drawer}" title="${drawer ? 'Close the shop ledger' : 'Open the full stock list and trade buttons'}">${drawer ? 'Close ledger' : 'Ledger'}</button>
+        <button class="gh-pill ghost" data-action="toggle-arcade-full" title="Switch to the plain list view of the Arcade" aria-label="Leave the 3D shops for the plain list view">Plain view</button>
+      </div>
+    </header>`;
+  }
+
+  renderShopTabs(keeperId) {
+    const { config: cfg, state: s } = this.app;
+    const rankN = rankFor(s.insight.total, cfg).n;
+    const btns = KEEPER_ORDER.map((id) => {
+      const k = cfg.shops.list[id], locked = rankN < k.rankReq;
+      return `<button class="gh-table-btn shop-tab${keeperId === id ? ' active' : ''}${locked ? ' locked' : ''}" role="tab" aria-selected="${keeperId === id}" data-action="arcade-tab" data-tab="${id}"${locked ? ' data-locked="1"' : ''} title="${esc(k.name)}${locked ? ` — opens at Rank ${k.rankReq}` : ''}">${esc(k.tab || k.name)}${locked ? ` <small>R${k.rankReq}</small>` : ''}</button>`;
+    }).join('');
+    return `<button class="gh-table-btn shop-step" data-action="shop-step" data-dir="-1" aria-label="Previous shop" title="Previous shop (Left arrow)">‹</button>
+      <span class="gh-tables-label">Shops</span>${btns}
+      <button class="gh-table-btn shop-step" data-action="shop-step" data-dir="1" aria-label="Next shop" title="Next shop (Right arrow)">›</button>
+      <span class="gh-tables-note">click the goods on the counter · ← → walks between shops</span>`;
+  }
+
+  renderShopDrawer(keeperId) {
+    const { config: cfg } = this.app;
+    const k = cfg.shops.list[keeperId];
+    return `<aside class="gh-drawer shop-drawer" id="shop-drawer" aria-label="Shop ledger" tabindex="-1">
+      <div class="gh-drawer-head"><span>Ledger · ${esc(k.name)}</span><button class="gh-drawer-close" data-action="shop-ledger" aria-label="Close the ledger" title="Close the ledger">✕</button></div>
+      <section class="card arcade-card shop-ledger-card" role="tabpanel">${this._arcadeInner(keeperId)}</section>
+      <p class="shop-drawer-note">The ledger and the counter are the same shop: every button here does exactly what clicking the goods in the scene does.</p>
+    </aside>`;
+  }
+
+  // The focus card under the 3D shop: what the hovered or selected object is, what it
+  // costs, whether it can be had now, and a real button that performs the same action.
+  _shopFocusCard(hs, keeperId) {
+    const { config: cfg, state: s } = this.app;
+    const k = cfg.shops.list[keeperId];
+    if (!hs) {
+      const hots = computeHotspots(s, cfg, keeperId);
+      const empty = hots.length === 0;
+      const blurb = empty ? (keeperId === 'stall' ? 'Nothing is in bloom to sell. The stall pays only for a specimen at the height of its form — bring one into full flower and it will appear here.' : keeperId === 'patron' ? 'The agent has left no card today.' : 'The counter is bare just now.') : SHOP_BLURB[keeperId] || '';
+      return `<div class="gh-focus-text">
+          <div class="gh-eyebrow">${esc(k.name)} · ${esc(k.keeper || 'The Arcade')}</div>
+          <div class="gh-focus-title">${esc(k.name)} ${empty ? '<span class="chip">Nothing to trade yet</span>' : `<span class="chip gold">${hots.length} on the counter</span>`}</div>
+          <p class="gh-focus-blurb">${esc(blurb)}</p>
+        </div>
+        <div class="gh-focus-buttons">
+          <button class="btn small ghost" data-action="shop-step" data-dir="-1" title="Previous shop (Left arrow)">‹ Prev shop</button>
+          <button class="btn small ghost" data-action="shop-step" data-dir="1" title="Next shop (Right arrow)">Next shop ›</button>
+          <button class="btn small primary" data-action="shop-ledger" aria-expanded="${!!this.app.shopDrawer}">${this.app.shopDrawer ? 'Close ledger' : 'Open ledger'}</button>
+        </div>`;
+    }
+    const chip = hs.act ? (hs.enabled ? `<span class="chip good">${esc(hs.kind === 'favour' ? 'Can call in' : hs.kind === 'stock' ? (hs.owned ? 'Owned' : 'In stock') : 'Ready')}</span>` : `<span class="chip bad">${hs.owned ? 'Owned' : 'Unavailable'}</span>`) : '<span class="chip gold">Brief</span>';
+    const bits = [];
+    if (hs.priceText) bits.push(esc(hs.priceText));
+    if (hs.left != null) bits.push(esc(hs.stockText || `${hs.left} left`));
+    const blurb = `${hs.desc || ''}${bits.length ? ` — ${bits.join(' · ')}.` : ''}`;
+    let btn = '';
+    if (hs.act) {
+      const attrs = Object.keys(hs.act).filter((key) => key !== 'action').map((key) => `data-${key}="${esc(hs.act[key])}"`).join(' ');
+      btn = hs.enabled
+        ? `<button class="btn small primary" data-action="${esc(hs.act.action)}" ${attrs} title="${esc(hotspotCta(hs))}">${esc(hotspotLabel(hs))}</button>`
+        : `<button class="btn small" disabled title="${esc(hs.reason || '')}">${esc(hs.reason || 'Not available now')}</button>`;
+    }
+    return `<div class="gh-focus-text">
+        <div class="gh-eyebrow">${esc(hs.where || k.name)}</div>
+        <div class="gh-focus-title">${esc(hs.label)} ${chip}${hs.suffixText ? `<span class="gh-mini-stat">${esc(hs.suffixText)}</span>` : ''}</div>
+        <p class="gh-focus-blurb">${esc(blurb)}</p>
+      </div>
+      <div class="gh-focus-buttons">
+        ${btn}
+        <button class="btn small ghost" data-action="shop-ledger" aria-expanded="${!!this.app.shopDrawer}">${this.app.shopDrawer ? 'Close ledger' : 'Ledger'}</button>
+      </div>`;
+  }
+
+  // Everything inside the shop card / ledger: keeper heading, relationship, stock, trades.
+  _arcadeInner(tab) {
+    const { config: cfg, state: s } = this.app;
     const k = cfg.shops.list[tab];
     let content = '';
     const rel = s.shop.rel[tab] || 0;
@@ -908,9 +1167,7 @@ export class UI {
     else if (tab === 'seedsman') content += this.renderSeedsmanTab();
     else if (tab === 'graftworks') content += `<div class="section-title">Implants &amp; prosthetics</div><div class="stock-list">${this.stockRows(tab)}</div><p class="note-line">Implants are fitted to a living specimen from the Bench. They drink steam and rust in damp beds; the shows judge natural form, and a scandal costs Reknown and a show ban.</p>`;
     else content += `<div class="stock-list">${this.stockRows(tab)}</div><p class="note-line">Buying raises your regard with ${esc(k.keeper)}; part-exchange raises it too. Each new tier - Known at 8 regard, Trusted at 20, Confidant at 40 - pays 100 Insight (Workshop) once and brings a permanent discount and more stock at each restock.</p>`;
-    return `<div class="view-head"><div><h1 class="view-title">The Arcade</h1><div class="view-sub">Shops under iron and glass. Stock restocks on the show cycle${s.day >= s.shop.restockDay ? '' : ` — next on Day ${s.shop.restockDay}`}. Each keeper remembers how they have been treated.</div></div></div>
-      <div class="arcade-tabs" role="tablist" aria-label="Keepers">${tabs}</div>
-      <section class="card arcade-card" role="tabpanel">${content}</section>`;
+    return content;
   }
 
   renderStallTab() {
@@ -1349,7 +1606,7 @@ export class UI {
     clearTimeout(this._closeupTimer); this._closeupTimer = null;
     clearTimeout(this._closeupFlashTimer); clearTimeout(this._netTimer); this._netTimer = null;
     const app = this.app, root = document.getElementById('closeup-root');
-    this.closeupRenderer = null; this._closeupDrag = null; app.closeup = null;
+    this.closeupRenderer = null; this._closeupDrag = null; this._closeupPointers.clear(); this._closeupPinch = null; this._closeupZoomPct = null; app.closeup = null;
     if (root) root.innerHTML = '';
     document.body.classList.remove('closeup-open');
     app.commit();
@@ -1376,7 +1633,13 @@ export class UI {
               <div class="closeup-tip" id="closeup-tip" hidden></div>
               <div class="closeup-flash" id="closeup-flash" aria-live="polite"></div>
               <div class="closeup-held" id="closeup-held" hidden></div>
-              <div class="closeup-drag-note" aria-hidden="true">Drag to turn</div>
+              <div class="closeup-drag-note" aria-hidden="true">Drag to look around · scroll or pinch to zoom</div>
+              <div class="closeup-viewctl" id="closeup-viewctl" role="group" aria-label="View controls">
+                <button class="cu-viewbtn" data-action="closeup-zoom-in" aria-label="Zoom in" title="Zoom in (+ or scroll up)">+</button>
+                <span class="cu-zoom-readout" id="closeup-zoom-readout" aria-label="Zoom level">100%</span>
+                <button class="cu-viewbtn" data-action="closeup-zoom-out" aria-label="Zoom out" title="Zoom out (− or scroll down)">−</button>
+                <button class="cu-viewbtn cu-viewbtn-reset" data-action="closeup-reset-view" aria-label="Reset view" title="Reset view (0)">⟲</button>
+              </div>
               <div class="closeup-hand" id="closeup-hand" aria-hidden="true" hidden>
                 <svg viewBox="0 0 76 88" width="62" height="72">
                   <defs>
@@ -1425,8 +1688,12 @@ export class UI {
       }
       if (!closeupRenderer) closeupRenderer = new CloseupRenderer(this._replaceCanvas(canvas), app.config);
       this.closeupRenderer = closeupRenderer;
+      this._closeupPointers.clear(); this._closeupPinch = null; this._closeupZoomPct = null;
       const stage = document.getElementById('closeup-stage');
       if (stage) stage.classList.toggle('tool-mode', !!this.closeupRenderer.toolMode);
+      // The painted Canvas 2D fallback has no orbit or zoom camera, so hide its view buttons.
+      const viewctl = document.getElementById('closeup-viewctl');
+      if (viewctl && typeof closeupRenderer.zoomBy !== 'function') viewctl.hidden = true;
       backdrop = root.querySelector('.closeup-backdrop');
       void backdrop.offsetWidth; // start the zoom transition from the clicked plant
       backdrop.classList.add('open');
@@ -1568,10 +1835,54 @@ export class UI {
     }
   }
 
+  // Keeps the zoom readout and +/− buttons in step with the camera while it eases in or out.
+  _syncCloseupViewUi() {
+    const r = this.closeupRenderer, app = this.app;
+    if (!r || !app.closeup) return;
+    const wrap = document.getElementById('closeup-viewctl'); if (!wrap) return;
+    if (typeof r.zoomBy !== 'function') { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    const pct = Math.round((r.targetZoom != null ? r.targetZoom : 1) * 100);
+    if (pct === this._closeupZoomPct) return;
+    this._closeupZoomPct = pct;
+    const read = document.getElementById('closeup-zoom-readout'); if (read) read.textContent = pct + '%';
+    const zin = wrap.querySelector('[data-action="closeup-zoom-in"]'), zout = wrap.querySelector('[data-action="closeup-zoom-out"]');
+    if (zin) zin.disabled = r.targetZoom >= (r.zoomMax || 1.6) - 0.002;
+    if (zout) zout.disabled = r.targetZoom <= (r.zoomMin || 0.65) + 0.002;
+  }
+
+  // Scroll wheel over the close-up stage zooms toward the pot and leaves; the side card still scrolls normally.
+  _onCloseupWheel(e) {
+    const app = this.app, r = this.closeupRenderer;
+    if (!app.closeup || app.closeup.closing || !r || typeof r.zoomBy !== 'function') return;
+    const stage = document.getElementById('closeup-stage');
+    if (!stage || !e.target || (e.target !== r.canvas && e.target.id !== 'closeup-stage')) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 0.045 : e.deltaMode === 2 ? 0.5 : 0.0016;
+    const delta = Math.max(-1.4, Math.min(1.4, -e.deltaY * unit));
+    r.zoomBy(Math.exp(delta * 0.72));
+    this._syncCloseupViewUi();
+  }
+
   _onCloseupPointerDown(e) {
     const app = this.app, r = this.closeupRenderer;
-    if (!app.closeup || app.closeup.closing || !r || !e.target || e.target.id !== 'closeup-canvas' || (e.button != null && e.button !== 0)) return;
-    this._closeupDrag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, yaw0: r.targetYaw, pitch0: r.targetPitch, moved: false };
+    if (!app.closeup || app.closeup.closing || !r || !e.target || e.target.id !== 'closeup-canvas') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    this._closeupPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this._closeupPointers.size >= 2 && typeof r.zoomBy === 'function') {
+      // Two fingers: pinch to zoom. The plant does not turn until every finger has lifted.
+      const pts = Array.from(this._closeupPointers.values());
+      this._closeupPinch = { d0: Math.max(24, Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)), z0: r.targetZoom };
+      this._closeupDrag = null;
+      if (r.stopOrbit) r.stopOrbit();
+      const hand = document.getElementById('closeup-hand'); if (hand) hand.classList.remove('pressing', 'grabbing');
+      this._hideCloseupTip();
+      e.preventDefault();
+      return;
+    }
+    if (this._closeupPinch) return;
+    if (r.stopOrbit) r.stopOrbit();
+    this._closeupDrag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, yaw0: r.targetYaw, pitch0: r.targetPitch, moved: false, vYaw: 0, vPitch: 0, lastX: e.clientX, lastY: e.clientY, lastT: performance.now() };
     r.hoverId = null; this._hideCloseupTip();
     try { e.target.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
     if (!r.toolMode) e.target.style.cursor = 'grabbing';
@@ -1584,13 +1895,35 @@ export class UI {
   _onCloseupPointerMove(e) {
     const app = this.app; if (!app.closeup || app.closeup.closing) return;
     const r = this.closeupRenderer; if (!r) return;
+    if (this._closeupPointers.has(e.pointerId)) this._closeupPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pinch = this._closeupPinch;
+    if (pinch) {
+      if (this._closeupPointers.size >= 2 && typeof r.setZoom === 'function') {
+        const pts = Array.from(this._closeupPointers.values());
+        const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        r.setZoom(pinch.z0 * d / pinch.d0);
+        this._syncCloseupViewUi();
+      }
+      return;
+    }
     const drag = this._closeupDrag;
     if (drag && drag.pointerId === e.pointerId) {
       const dx = e.clientX - drag.startX, dy = e.clientY - drag.startY;
       if (!drag.moved && Math.hypot(dx, dy) > 4) drag.moved = true;
       if (drag.moved) {
-        r.targetYaw = Math.max(-0.82, Math.min(0.82, drag.yaw0 + dx * 0.0062));
-        r.targetPitch = Math.max(0.04, Math.min(0.34, drag.pitch0 + dy * 0.003));
+        if (typeof r.clampOrbit === 'function') {
+          // Wide orbit: all the way round the pot, and up to a steep look down over the leaves.
+          const o = r.clampOrbit(drag.yaw0 + dx * 0.0078, drag.pitch0 + dy * 0.0042);
+          const now = performance.now(), dt = Math.max(8, now - drag.lastT);
+          drag.vYaw = ((e.clientX - drag.lastX) / dt) * 0.0078 * 1000;
+          drag.vPitch = ((e.clientY - drag.lastY) / dt) * 0.0042 * 1000;
+          drag.lastX = e.clientX; drag.lastY = e.clientY; drag.lastT = now;
+          if (r.stopOrbit) r.stopOrbit();
+          r.targetYaw = o.yaw; r.targetPitch = o.pitch;
+        } else {
+          r.targetYaw = Math.max(-0.82, Math.min(0.82, drag.yaw0 + dx * 0.0062));
+          r.targetPitch = Math.max(0.04, Math.min(0.34, drag.pitch0 + dy * 0.003));
+        }
         this._hideCloseupTip();
       }
       this._updateFloatingHand(e);
@@ -1602,6 +1935,11 @@ export class UI {
 
   _onCloseupPointerUp(e) {
     const app = this.app, r = this.closeupRenderer; if (!app.closeup || !r) return;
+    this._closeupPointers.delete(e.pointerId);
+    if (this._closeupPinch) {
+      if (this._closeupPointers.size < 2) this._closeupPinch = null;
+      return;
+    }
     const drag = this._closeupDrag; if (!drag || drag.pointerId !== e.pointerId) return;
     this._closeupDrag = null;
     const canvas = document.getElementById('closeup-canvas');
@@ -1614,11 +1952,16 @@ export class UI {
         app.closeup.tool = null; r.selectedTool = null; this._hideCloseupTip(); r.hoverId = null;
         this._closeupFlash('Tool returned to the desk.', 'ok'); app.commit();
       } else this._closeupHover(e);
+    } else if (drag.moved && typeof r.impulseOrbit === 'function') {
+      // A flick keeps the plant turning for a moment, then settles.
+      r.impulseOrbit(drag.vYaw * 0.55, drag.vPitch * 0.5);
     }
     if (r && r.toolMode) this._updateFloatingHand(e);
   }
 
   _onCloseupCancel(e) {
+    this._closeupPointers.delete(e.pointerId);
+    if (this._closeupPinch && this._closeupPointers.size < 2) this._closeupPinch = null;
     const drag = this._closeupDrag; if (drag && drag.pointerId === e.pointerId) {
       this._closeupDrag = null; const c = document.getElementById('closeup-canvas'); if (c && !(this.closeupRenderer && this.closeupRenderer.toolMode)) c.style.cursor = 'grab';
       const hand = document.getElementById('closeup-hand'); if (hand) hand.classList.remove('pressing', 'grabbing');
@@ -1763,8 +2106,16 @@ export class UI {
   _onClick(e) {
     // Room clicks: tidy junk, walk over to an old table or workbench, or open a close-up.
     if (e.target && e.target.id === 'room-canvas' && !this.app.closeup) { this._onRoomCanvasClick(e); return; }
+    // Shop clicks: goods on the 3D counter run the same action as their ledger button.
+    if (e.target && e.target.id === 'shop-canvas' && this.app.view === 'arcade') { this._onShopCanvasClick(e); return; }
     const target = e.target.closest('[data-action]');
     if (!target) return;
+    this._act(target, e);
+  }
+
+  // Perform one data-action. `target` is normally the clicked element; shop clicks pass a
+  // plain { dataset } stand-in so the 3D counter and the ledger share every case below.
+  _act(target, e) {
     const action = target.dataset.action;
     const app = this.app, cfg = app.config, s = app.state;
     if (target.tagName === 'A') e.preventDefault();
@@ -1776,7 +2127,7 @@ export class UI {
       doCommit();
     };
     switch (action) {
-      case 'nav': app.view = target.dataset.view; app.modal = null; app.capture = null; app.instrument = null; if (app.view !== 'glasshouse') { app.roomDrawer = false; app.roomFocus = null; this._hideRoomHover(); } doCommit(); break;
+      case 'nav': app.view = target.dataset.view; app.modal = null; app.capture = null; app.instrument = null; if (app.view !== 'glasshouse') { app.roomDrawer = false; app.roomFocus = null; this._hideRoomHover(); } if (app.view !== 'arcade') { app.shopDrawer = false; app.shopSel = null; this._shopHover = null; } doCommit(); break;
       case 'toggle-room-full': { app.roomFull = !(app.roomFull !== false); app.roomFocus = null; app.roomDrawer = false; this._hideRoomHover(); this.render(); break; }
       case 'room-focus-table': { const i = Number(target.dataset.index); if (OLD_TABLES[i]) { app.roomFocus = { kind: 'table', index: i }; this._hideRoomHover(); this.render(); if (!e.detail) this._focusSoon('#gh-focus .btn.primary, #gh-focus .btn'); } break; }
       case 'room-focus-bay': { const i = Number(target.dataset.bed); if (Number.isInteger(i) && i >= 0 && i < s.beds.length) { app.selectedBed = i; app.roomFocus = { kind: 'bay', index: i }; this._hideRoomHover(); this.render(); if (!e.detail) this._focusSoon('#gh-focus .btn.primary, #gh-focus .btn'); } break; }
@@ -1811,14 +2162,31 @@ export class UI {
         this.openCloseup(idx, e.clientX, e.clientY); break;
       }
       case 'closeup-close': this.closeCloseup(); break;
+      case 'closeup-zoom-in': { const r = this.closeupRenderer; if (r && typeof r.zoomBy === 'function') { r.zoomBy(1.18); this._syncCloseupViewUi(); } break; }
+      case 'closeup-zoom-out': { const r = this.closeupRenderer; if (r && typeof r.zoomBy === 'function') { r.zoomBy(1 / 1.18); this._syncCloseupViewUi(); } break; }
+      case 'closeup-reset-view': { const r = this.closeupRenderer; if (r && typeof r.resetView === 'function') { r.resetView(); this._syncCloseupViewUi(); } break; }
       case 'modal-close': app.modal = null; if (app.clearInvite) app.clearInvite(); doCommit(); break;
       case 'modal-backdrop': if (e.target === target) { app.modal = null; if (app.clearInvite) app.clearInvite(); doCommit(); } break;
       case 'ask-wipe': app.modal = { type: 'wipe' }; doCommit(); break;
       case 'confirm-wipe': app.modal = null; app.newGame(); break;
       case 'dismiss-rank': s.pendingRankUp = null; doCommit(); break;
       case 'valve': { const res = R.setValve(s, cfg, target.dataset.valve); if (res.ok) doCommit(); else this._toast(res.message); break; }
-      case 'arcade-tab': app.arcadeTab = target.dataset.tab; doCommit(); break;
-      case 'goto-fence': app.arcadeTab = 'fence'; doCommit(); break;
+      case 'arcade-tab': {
+        const tab = target.dataset.tab, kk = cfg.shops.list[tab];
+        if (target.dataset.locked === '1' && kk) { this._toast(`${kk.name} opens at Rank ${kk.rankReq}.`); break; }
+        app.arcadeTab = tab; app.shopSel = null; this._shopHover = null;
+        if (this.shopRenderer) { this.shopRenderer.hoverId = null; this.shopRenderer.selectedId = null; this.shopRenderer.pointerU = 0.5; this.shopRenderer.pointerV = 0.5; }
+        doCommit(); break;
+      }
+      case 'shop-step': {
+        app.arcadeTab = stepKeeper(s, cfg, this._shopKeeper(), Number(target.dataset.dir) || 1);
+        app.shopSel = null; this._shopHover = null;
+        if (this.shopRenderer) { this.shopRenderer.hoverId = null; this.shopRenderer.selectedId = null; }
+        doCommit(); break;
+      }
+      case 'shop-ledger': { app.shopDrawer = !app.shopDrawer; this.render(); const btn = document.querySelector('.shop-drawer .gh-drawer-close') || document.querySelector('.shop-hud [data-action="shop-ledger"]'); if (btn) { try { btn.focus({ preventScroll: true }); } catch (err) { /* ignore */ } } break; }
+      case 'toggle-arcade-full': { app.arcadeFull = !(app.arcadeFull !== false); app.shopDrawer = false; app.shopSel = null; this._shopHover = null; this.render(); break; }
+      case 'goto-fence': app.arcadeTab = 'fence'; app.shopSel = null; doCommit(); break;
       case 'buy': { const res = R.buyItem(s, cfg, target.dataset.keeper, target.dataset.item); if (res.ok) doCommit(); else this._toast(res.message); break; }
       case 'sell-part': handle(R.sellPart(s, cfg, target.dataset.part, 999)); break;
       case 'sell-cutting': handle(R.sellCutting(s, cfg, Number(target.dataset.index))); break;
@@ -1946,6 +2314,30 @@ export class UI {
     if (app.capture && !app.capture.result && (e.code === 'Space' || e.key === ' ')) { e.preventDefault(); this.strike(); return; }
     const tag = e.target && e.target.tagName ? e.target.tagName : '';
     const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    // Close-up camera: + / − zoom, 0 resets, arrow keys look around the plant.
+    if (app.closeup && !app.closeup.closing && !app.modal && !typing && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const r = this.closeupRenderer;
+      if (r && typeof r.zoomBy === 'function' && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_' || e.key === '0')) {
+        if (e.key === '0') { if (typeof r.resetView === 'function') r.resetView(); }
+        else if (e.key === '+' || e.key === '=') r.zoomBy(1.18); else r.zoomBy(1 / 1.18);
+        this._syncCloseupViewUi(); e.preventDefault(); return;
+      }
+      if (r && typeof r.nudgeOrbit === 'function' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        const dy = e.key === 'ArrowLeft' ? -0.22 : e.key === 'ArrowRight' ? 0.22 : 0;
+        const dp = e.key === 'ArrowUp' ? 0.11 : e.key === 'ArrowDown' ? -0.11 : 0;
+        r.nudgeOrbit(dy, dp); this._hideCloseupTip(); e.preventDefault(); return;
+      }
+    }
+    // In the 3D Arcade, Left / Right walk between the shops that are open to you.
+    const shopNav = app.view === 'arcade' && app.arcadeFull !== false && !app.modal && !app.capture && !typing && !e.altKey && !e.ctrlKey && !e.metaKey;
+    if (shopNav && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      const dir = e.key === 'ArrowRight' ? 1 : -1;
+      app.arcadeTab = stepKeeper(app.state, app.config, this._shopKeeper(), dir);
+      app.shopSel = null; this._shopHover = null;
+      if (this.shopRenderer) { this.shopRenderer.hoverId = null; this.shopRenderer.selectedId = null; }
+      this.render();
+      e.preventDefault(); return;
+    }
     const roomNav = app.view === 'glasshouse' && app.roomFull !== false && !app.closeup && !app.modal && !app.capture && !typing && !e.altKey && !e.ctrlKey && !e.metaKey;
     if (roomNav && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       const dir = e.key === 'ArrowRight' ? 1 : -1, f = this._validRoomFocus();
@@ -1965,6 +2357,10 @@ export class UI {
       else if (app.view === 'glasshouse' && app.roomFull !== false) {
         if (this._validRoomFocus()) { app.roomFocus = null; this._hideRoomHover(); this.render(); e.preventDefault(); }
         else if (app.roomDrawer) { app.roomDrawer = false; this.render(); e.preventDefault(); }
+      }
+      else if (app.view === 'arcade' && app.arcadeFull !== false) {
+        if (app.shopDrawer) { app.shopDrawer = false; this.render(); e.preventDefault(); }
+        else if (app.shopSel) { app.shopSel = null; this._paintShopFocus(null); e.preventDefault(); }
       }
     }
   }

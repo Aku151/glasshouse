@@ -81,6 +81,26 @@ button:disabled { cursor: not-allowed; }
 .res.coins .res-value { color: #f1d68f; }
 .res.heat .res-value { color: var(--heat); }
 .res.favour .res-value { color: #c5a1e0; }
+/* daily strength monitor: always at the top of the screen, in the top bar and both full-screen HUDs */
+.res.strength { min-width: 0; }
+.res.strength .strength-top { display: inline-flex; align-items: center; gap: 7px; margin-top: 2px; }
+.res.strength .pips { display: inline-flex; align-items: center; gap: 3px; margin-left: 0; }
+.res.strength .pip { width: 12px; height: 6px; border-radius: 3px; border: 1px solid var(--line-strong); background: rgba(0, 0, 0, 0.5); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6); }
+.res.strength .pip.filled { border-color: var(--brass); background: linear-gradient(180deg, #ffe8b4, #d6ad65 55%, #9a7438); box-shadow: 0 0 8px rgba(236, 203, 136, 0.4); }
+.res.strength .strength-count { font-family: var(--font-ui); font-size: 0.72rem; font-weight: 600; color: var(--brass-bright); letter-spacing: 0.03em; white-space: nowrap; }
+.res.strength.spent { border-color: rgba(217, 128, 62, 0.55); }
+.res.strength.spent .res-label, .res.strength.spent .strength-count { color: #f0a070; }
+.gh-res .res.strength { min-width: 0; padding: 4px 9px; }
+.gh-res .res.strength .pip { width: 9px; height: 5px; }
+.gh-res .res.strength .pips { gap: 2px; }
+.gh-res .res.strength .strength-count { font-size: 0.64rem; }
+/* keep the top bar on one row now that the strength monitor shares it with the other resources */
+.topbar-inner { gap: 10px; padding: 12px 14px; }
+.topbar-inner .brand { min-width: 0; gap: 10px; }
+.topbar-inner .brand-title { font-size: 1.22rem; letter-spacing: 0.12em; }
+.topbar-inner .res-group { gap: 6px; }
+.topbar-inner .res { padding: 5px 10px; min-width: 68px; }
+.topbar-inner .res.strength { padding: 5px 10px; }
 .clock { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 190px; }
 .clock-day { font-family: var(--font-display); color: var(--brass-bright); font-size: 1.02rem; letter-spacing: 0.04em; }
 .clock-day strong { font-weight: 600; }
@@ -447,6 +467,17 @@ body.closeup-open { overflow: hidden; }
 #closeup-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; outline: none; }
 #closeup-canvas:focus-visible { outline: 2px solid var(--verdigris-bright); outline-offset: -3px; }
 .closeup-drag-note { position: absolute; left: 16px; top: 14px; font-family: var(--font-ui); font-size: 0.62rem; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(234, 223, 201, 0.55); pointer-events: none; padding: 4px 11px; border-radius: 99px; background: rgba(10, 8, 6, 0.42); border: 1px solid rgba(201, 164, 92, 0.16); }
+.closeup-viewctl { position: absolute; right: 14px; top: 12px; z-index: 7; display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 999px;
+  background: rgba(12, 9, 7, 0.74); border: 1px solid var(--line-strong); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.closeup-viewctl[hidden] { display: none; }
+.cu-viewbtn { width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong); background: rgba(201, 164, 92, 0.1); color: var(--brass-bright);
+  font-family: var(--font-ui); font-size: 1.04rem; font-weight: 600; line-height: 1; display: grid; place-items: center; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.08s; }
+.cu-viewbtn:hover:not(:disabled) { background: rgba(201, 164, 92, 0.28); border-color: var(--brass-bright); color: var(--parchment); }
+.cu-viewbtn:active:not(:disabled) { transform: scale(0.94); }
+.cu-viewbtn:disabled { opacity: 0.36; cursor: default; }
+.cu-viewbtn-reset { font-size: 0.92rem; }
+.cu-viewbtn:focus-visible { outline: 2px solid var(--verdigris-bright); outline-offset: 2px; }
+.cu-zoom-readout { min-width: 44px; text-align: center; font-family: var(--font-ui); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; color: var(--brass-bright); }
 .closeup-tip { position: absolute; z-index: 4; max-width: 230px; padding: 8px 11px 9px; border-radius: 9px; background: rgba(14, 11, 8, 0.94); border: 1px solid var(--line-strong); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); pointer-events: none; }
 .closeup-tip[hidden] { display: none; }
 .closeup-tip .tip-where { display: block; font-family: var(--font-ui); font-size: 0.58rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--verdigris-bright); margin-bottom: 2px; }
@@ -481,6 +512,8 @@ body.closeup-open { overflow: hidden; }
   .closeup-held { top: auto; bottom: 8px; max-width: 92%; font-size: 0.64rem; padding: 6px 10px; }
   .closeup-stage.tool-mode .closeup-flash { top: 46px; }
   .closeup-drag-note { display: none; }
+  .closeup-viewctl { top: auto; bottom: 10px; right: 10px; }
+  .closeup-stage.tool-mode .closeup-viewctl { bottom: 52px; }
 }
 .closeup-flash { position: absolute; left: 50%; top: 16px; transform: translate(-50%, -8px); max-width: min(82%, 520px); padding: 8px 16px; border-radius: 99px; font-family: var(--font-ui); font-size: 0.78rem; letter-spacing: 0.02em; text-align: center; background: rgba(14, 11, 8, 0.9); border: 1px solid var(--line); color: var(--parchment); opacity: 0; pointer-events: none; transition: opacity 0.22s ease, transform 0.22s ease; z-index: 5; }
 .closeup-flash.show { opacity: 1; transform: translate(-50%, 0); }
@@ -669,6 +702,48 @@ body.room-full .alerts { position: fixed; top: 80px; left: 50%; transform: trans
 .gh-hover-where { display: block; font-size: 0.57rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--brass); font-weight: 600; }
 .gh-hover-label { display: block; font-family: var(--font-display); font-size: 0.93rem; font-weight: 500; color: var(--parchment); line-height: 1.25; margin-top: 1px; }
 
+/* ---------- the 3D Arcade shops ---------- */
+body.shop-full { overflow: hidden; }
+body.shop-full .app { max-width: none; padding: 0; }
+body.shop-full .topbar, body.shop-full .nav { display: none; }
+body.shop-full .view { animation: none; }
+body.shop-full .toast-root { top: 88px; right: 18px; bottom: auto; }
+body.shop-full .alerts { position: fixed; top: 88px; left: 50%; transform: translateX(-50%); width: min(790px, calc(100vw - 28px)); margin: 0; z-index: 47; max-height: 38vh; overflow: auto; }
+.shop-canvas-wrap #shop-canvas { width: 100%; height: 100%; aspect-ratio: auto; display: block; cursor: default; touch-action: manipulation; }
+.shop-flash { position: absolute; left: 50%; top: 98px; transform: translate(-50%, -8px); z-index: 30; max-width: min(84vw, 620px); padding: 9px 18px; border-radius: 999px; font-family: var(--font-ui); font-size: 0.8rem; letter-spacing: 0.02em; text-align: center; background: rgba(14, 11, 8, 0.93); border: 1px solid var(--line); color: var(--parchment); opacity: 0; pointer-events: none; transition: opacity 0.22s ease, transform 0.22s ease; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+.shop-flash.show { opacity: 1; transform: translate(-50%, 0); }
+.shop-flash.ok { border-color: rgba(143, 196, 170, 0.7); color: #cdeedd; }
+.shop-flash.warn { border-color: rgba(217, 128, 62, 0.7); color: #f3c294; }
+.shop-tabs { gap: 5px; }
+.gh-table-btn.shop-tab { width: auto; min-width: 0; padding: 0 13px; height: 32px; border-radius: 999px; font-size: 0.63rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; }
+.gh-table-btn.shop-tab small { font-size: 0.54rem; opacity: 0.75; letter-spacing: 0.04em; }
+.gh-table-btn.shop-tab.active { background: linear-gradient(180deg, #eccb88, #c39a52); color: #231607; border-color: #f3daa6; box-shadow: 0 0 14px rgba(236, 203, 136, 0.35); }
+.gh-table-btn.shop-tab.locked { color: var(--muted); border-color: var(--line); opacity: 0.72; cursor: not-allowed; }
+.gh-table-btn.shop-tab.locked:hover { background: transparent; border-color: var(--line); transform: none; color: var(--muted); }
+.gh-table-btn.shop-step { width: 30px; height: 30px; font-size: 0.95rem; }
+.gh-table-btn.shop-tab:focus-visible, .gh-table-btn.shop-step:focus-visible { outline: 2px solid var(--verdigris-bright); outline-offset: 2px; }
+.shop-drawer { width: min(432px, calc(100vw - 28px)); }
+.shop-drawer .shop-ledger-card { flex: none; background: linear-gradient(180deg, rgba(26, 20, 15, 0.95), rgba(14, 11, 8, 0.94)); border: 1px solid var(--line-strong); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); padding: 14px 14px 16px; }
+.shop-drawer-note { font-family: var(--font-ui); font-size: 0.66rem; line-height: 1.45; color: var(--muted); margin: 0 6px; }
+/* the ledger is narrow: stack the keeper heading over the relationship meter so neither is squashed */
+.shop-drawer .keeper-head { grid-template-columns: 1fr; gap: 10px; }
+.shop-drawer .rel { min-width: 0; text-align: left; }
+.shop-drawer .rel-top { justify-content: space-between; gap: 8px; }
+.shop-drawer .rel-top:last-child { flex-wrap: wrap; }
+.shop-drawer .stock-row { grid-template-columns: 1fr; gap: 8px; }
+.shop-drawer .stock-side { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.shop-drawer .stock-side .btn { margin-left: auto; }
+.shop-drawer .trade-row { flex-wrap: wrap; }
+.shop-drawer .arcade-card { padding: 14px 13px 16px; }
+.shop-drawer .keeper-name { font-size: 1.3rem; }
+.shop-stage[data-drawer="open"] .shop-tabs .gh-tables-note, .shop-stage[data-drawer="open"] .shop-tabs .gh-tables-label { display: none; }
+.shop-stage[data-drawer="open"] .gh-table-btn.shop-tab { padding: 0 10px; letter-spacing: 0.06em; }
+@media (min-width: 921px) {
+  .shop-stage[data-drawer="open"] .shop-bottom { left: calc((100vw - 460px) / 2); width: min(1180px, calc(100vw - 492px)); }
+}
+.view-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.arcade-3d-btn { flex: none; align-self: flex-start; margin-top: 6px; }
+
 @media (max-width: 1360px) {
   .gh-hud { gap: 8px; padding: 7px 10px; }
   .gh-hud .brand-sub { display: none; }
@@ -680,6 +755,19 @@ body.room-full .alerts { position: fixed; top: 80px; left: 50%; transform: trans
   .gh-nav-btn { padding: 7px 6px; font-size: 0.61rem; letter-spacing: 0.07em; }
   .gh-pill { padding: 6px 9px; font-size: 0.57rem; letter-spacing: 0.08em; }
   .gh-tables-note { display: none; }
+  /* the strength monitor stays compact in the HUD so the bar keeps to one row on a 1280-wide screen */
+  .gh-res .res.strength { padding: 4px 7px; }
+  .gh-res .res.strength .pip { width: 7px; height: 5px; }
+  .gh-res .res.strength .pips { gap: 2px; }
+  .gh-res .res.strength .strength-count { font-size: 0.6rem; }
+  .gh-res .res.strength .strength-top { gap: 5px; }
+  .gh-hud { gap: 6px; padding: 7px 9px; }
+  .gh-nav-btn { padding: 7px 5px; }
+  .gh-pill { padding: 6px 8px; }
+  .gh-hud-actions { gap: 4px; }
+  .gh-hud .brand { gap: 8px; }
+  .gh-hud .brand-mark { width: 28px; height: 28px; font-size: 15px; }
+  .gh-hud .brand-title { font-size: 0.94rem; letter-spacing: 0.11em; }
 }
 
 /* ---------- responsive ---------- */
